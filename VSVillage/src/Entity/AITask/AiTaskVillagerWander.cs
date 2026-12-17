@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
@@ -6,7 +6,7 @@ using Vintagestory.API.MathTools;
 
 namespace VsVillage;
 
-public class AiTaskVillagerWander : AiTaskBase
+public class AiTaskVillagerWander : AiTaskBase, IVillagerTask
 {
 	private Vec3d targetPos;
 
@@ -51,12 +51,14 @@ public class AiTaskVillagerWander : AiTaskBase
 		constrainToWorkstation = taskConfig["constrainToWorkstation"].AsBool();
 		workstationRadius   = taskConfig["workstationRadius"].AsFloat(10f);
 
-		pathfinder = new VillagerAStarNew(entity.World.GetCachingBlockAccessor(synchronize: false, relight: false), entity.World, entity);
+		pathfinder = VillagerAStarNew.For(entity);
 		lastPosition = null;
 		stuckCheckTime = 0L;
 		timesStuck = 0;
 		lastRepathTime = 0L;
 	}
+
+	public bool CanEverRun => string.IsNullOrEmpty(requiredEntitySuffix) || entity.Code?.Path?.EndsWith(requiredEntitySuffix) == true;
 
 	public override bool ShouldExecute()
 	{
@@ -278,22 +280,30 @@ public class AiTaskVillagerWander : AiTaskBase
 	private void TeleportToRecoveryPosition()
 	{
 		Vec3d dest = null;
+		Vec3d myPos = entity.Pos.XYZ;
 		if (currentPath != null && currentPathIndex < currentPath.Count)
 		{
 			int skip = Math.Min(2, currentPath.Count - currentPathIndex - 1);
 			if (skip > 0)
 			{
-				dest = currentPath[currentPathIndex + skip].BlockPos.ToVec3d().Add(0.5, 0.1, 0.5);
-				currentPathIndex += skip;
+				Vec3d candidate = currentPath[currentPathIndex + skip].BlockPos.ToVec3d().Add(0.5, 0.1, 0.5);
+				if (VillagerRecovery.PathIsClear(entity, myPos, candidate))
+				{
+					dest = candidate;
+					currentPathIndex += skip;
+				}
 			}
 		}
 		if (dest == null && targetPos != null)
 		{
-			Vec3d myPos = entity.Pos.XYZ;
 			Vec3d diff = targetPos.Clone().Sub(myPos);
 			if (diff.LengthSq() < 0.0001) return;
 			Vec3d dir = diff.Normalize();
-			dest = myPos.Add(dir.X * 2.0, 0.5, dir.Z * 2.0);
+			// AddCopy, not Add: Vec3d.Add mutates in place, which would collapse the
+			// line-of-sight check below into a single-cell test.
+			Vec3d candidate = myPos.AddCopy(dir.X * 2.0, 0.5, dir.Z * 2.0);
+			// Straight-line nudge, so it punches through walls unless the line is open.
+			if (VillagerRecovery.PathIsClear(entity, myPos, candidate)) dest = candidate;
 		}
 		if (dest != null)
 		{
@@ -304,6 +314,7 @@ public class AiTaskVillagerWander : AiTaskBase
 			if (clear && head)
 			{
 				entity.TeleportTo(dest);
+				VillageDiagnostics.RecordTeleport("wander-nudge");
 				entity.Pos.Motion.Y = 0.1;
 			}
 			else

@@ -392,5 +392,11 @@
     "dialogue-mechbeforetimes": "Cette unité n'a pas été créée pour assurer l'interface avec d'autres archives qui détiendraient les informations que vous recherchez. Je suis déterminé, en vertu du mécanisme d'horlogerie qui me pousse, à regarder vers l'avant... et non vers l'arrière. Si je dispose de telles informations, elles sont limitées.",
     "management-recover-villagers": "Récupérer les villageois",
     "management-recover-fixtures": "Récupérer les appareils",
-    "management-dismiss-mechhelper": "Licencier le gardien de la colonie"
+    "management-dismiss-mechhelper": "Licencier le gardien de la colonie",
+    "villager-death-by-entity":"{0} ({1}) a été tué par {2}.",
+    "villager-death-fall":"{0} ({1}) est mort après une chute.",
+    "villager-death-drown":"{0} ({1}) a péri noyé.",
+    "villager-death-void":"{0} ({1}) est mort dans le néant.",
+    "villager-death-by-cause":"{0} ({1}) est mort de {2}.",
+    "villager-death-unknown":"{0} ({1}) est mort."
 }

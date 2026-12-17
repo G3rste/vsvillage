@@ -33,7 +33,7 @@
             "owner": "player",
             "type": "talk",
             "text": [
-                { "value": "vsvillage:dialogue-mechopentrade",       "jumpTo": "opentrade" },
+                { "value": "vsvillage:dialogue-mechopentrade",       "jumpTo": "tradecatalogintro" },
                 { "value": "vsvillage:dialogue-mechopenquests",      "jumpTo": "openquests" },
                 { "value": "What is Project Regenesis?",             "jumpTo": "regenesis" },
                 { "value": "Tell me about founding a Village again.", "jumpTo": "villagefounding" },
@@ -43,9 +43,37 @@
         },
 
         {
-            "code": "opentrade",
+            "code": "tradecatalogintro",
             "owner": "mechhelper",
-            "trigger": "opentrade"
+            "type": "talk",
+            "text": [
+                { "value": "vsvillage:dialogue-mechcatalogintro" }
+            ],
+            "jumpTo": "tradecatalog"
+        },
+        {
+            "code": "tradecatalog",
+            "owner": "player",
+            "type": "talk",
+            "text": [
+                { "value": "vsvillage:dialogue-mechcatalogworkstations", "jumpTo": "openworkstations" },
+                { "value": "vsvillage:dialogue-mechcatalogequipment",    "jumpTo": "openequipment" },
+                { "value": "vsvillage:dialogue-mechcatalogback",         "jumpTo": "main" }
+            ]
+        },
+        {
+            "code": "openworkstations",
+            "owner": "mechhelper",
+            "trigger": "openmechcatalog",
+            "triggerdata": { "list": "workstations" },
+            "jumpTo": "welcomeback"
+        },
+        {
+            "code": "openequipment",
+            "owner": "mechhelper",
+            "trigger": "openmechcatalog",
+            "triggerdata": { "list": "equipment" },
+            "jumpTo": "welcomeback"
         },
 
         {

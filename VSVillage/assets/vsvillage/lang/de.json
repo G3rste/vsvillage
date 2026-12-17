@@ -392,5 +392,11 @@
     "dialogue-mechbeforetimes": "Diese Einheit wurde nicht für die Schnittstelle zu anderen Archiven eingerichtet, die die von Ihnen gesuchten Informationen enthalten würden. Durch das Uhrwerk, das mich dazu bringt, nach vorne zu schauen, bin ich darauf eingestellt, nicht nach hinten zu schauen. Wenn ich solche Informationen habe, sind sie begrenzt.",
     "management-recover-villagers": "Dorfbewohner erholen",
     "management-recover-fixtures": "Geräte wiederherstellen",
-    "management-dismiss-mechhelper": "Siedlungsverwalter entlassen"
+    "management-dismiss-mechhelper": "Siedlungsverwalter entlassen",
+    "villager-death-by-entity":"{0} ({1}) wurde getötet von {2}.",
+    "villager-death-fall":"{0} ({1}) starb nach einem Sturz.",
+    "villager-death-drown":"{0} ({1}) ist ertrunken.",
+    "villager-death-void":"{0} ({1}) starb in der Leere.",
+    "villager-death-by-cause":"{0} ({1}) starb durch {2}.",
+    "villager-death-unknown":"{0} ({1}) ist gestorben."
 }

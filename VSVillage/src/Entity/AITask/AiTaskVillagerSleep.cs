@@ -6,7 +6,7 @@ using Vintagestory.API.MathTools;
 
 namespace VsVillage;
 
-public class AiTaskVillagerSleep : AiTaskBase
+public class AiTaskVillagerSleep : AiTaskBase, IVillagerTask
 {
     private float moveSpeed = 0.06f;
 
@@ -38,6 +38,16 @@ public class AiTaskVillagerSleep : AiTaskBase
 
     private bool isExecuting;
 
+    // Failed beds used to trigger a 10k-node search every five seconds across the village.
+    // Back them off, and withhold teleport recovery until walking has failed for a full minute.
+    private readonly RouteBackoff routeBackoff = new RouteBackoff();
+    private long routeFailureStartedAtMs;
+    private BlockPos routeFailureBed;
+    private const long RecoveryTeleportDelayMs = 60_000L;
+    private const int LongRouteThresholdSq = 24 * 24;
+    private const int InitialSearchDepth = 6000;
+    private const int RepathSearchDepth = 3000;
+
     // Pre-computed in the constructor: false when this task entry doesn't apply to this
     // entity type (based on onlyForEntitySuffix / excludeEntitySuffix in the task config).
     // Avoids repeated string allocations and EndsWith calls on every AI tick.
@@ -53,7 +63,7 @@ public class AiTaskVillagerSleep : AiTaskBase
         moveSpeed = taskConfig["movespeed"].AsFloat(0.06f);
         offset = (float)entity.World.Rand.Next(taskConfig["minoffset"].AsInt(-50), taskConfig["maxoffset"].AsInt(50)) / 100f;
         _guardShiftGate = GuardDuty.ParseGate(taskConfig["guardShift"].AsString(null));
-        pathfinder = new VillagerAStarNew(entity.World.GetCachingBlockAccessor(synchronize: false, relight: false), entity.World, entity);
+        pathfinder = VillagerAStarNew.For(entity);
 
         string codePath = entity.Code?.Path ?? "";
         string onlyFor = taskConfig["onlyForEntitySuffix"].AsString(null);
@@ -62,6 +72,8 @@ public class AiTaskVillagerSleep : AiTaskBase
             (onlyFor == null || codePath.EndsWith(onlyFor)) &&
             (exclude == null || !codePath.EndsWith(exclude));
     }
+
+    public bool CanEverRun => _isApplicableToThisEntity;
 
     public override bool ShouldExecute()
     {
@@ -82,6 +94,7 @@ public class AiTaskVillagerSleep : AiTaskBase
         if (isExecuting) return true;
 
         long now = entity.World.ElapsedMilliseconds;
+        if (routeBackoff.Waiting(now, entity.Pos.AsBlockPos, routeFailureBed)) return false;
         if (now - lastSearchTime <= 5000) return false;
         lastSearchTime = now;
 
@@ -119,11 +132,17 @@ public class AiTaskVillagerSleep : AiTaskBase
         }
         if (blockPos == null) return false;
 
+        if (routeFailureBed == null || !routeFailureBed.Equals(blockPos))
+        {
+            routeFailureStartedAtMs = 0;
+            routeBackoff.Reset();
+            routeFailureBed = blockPos.Copy();
+        }
         targetBedPos = blockPos.Copy();
         Vec3d bedStandingPos = GetBedStandingPos(targetBedPos.ToVec3d());
         if (bedStandingPos == null)
         {
-            entity.World.Logger.Warning("[VsVillage] Sleep: no standing position near bed at " + targetBedPos);
+            VillageDiagnostics.WarnLimited(entity, "sleep-stand", "[VsVillage] Sleep: no standing position near bed at " + targetBedPos);
             targetBedPos = null;
             return false;
         }
@@ -154,44 +173,41 @@ public class AiTaskVillagerSleep : AiTaskBase
         pathfinder.blockAccessor.Begin();
         pathfinder.SetEntityCollisionBox(entity);
         BlockPos startPos = pathfinder.GetStartPos(entity.Pos.XYZ);
-        currentPath = pathfinder.FindPath(startPos, targetPos.AsBlockPos, 10000);
         pathfinder.blockAccessor.Commit();
-        if (currentPath != null && currentPath.Count > 0)
+
+        BlockPos destination = targetPos.AsBlockPos;
+        bool fallbackTried = false;
+        if (IsLongRoute(startPos, destination) && (fallbackTried = true) && TryRouteFallback(startPos))
         {
-            currentPathIndex = 0;
-            stuck = false;
-            reachedBed = false;
-            lastPosition = entity.Pos.XYZ.Clone();
-            stuckCheckTime = entity.World.ElapsedMilliseconds;
-            timesStuck = 0;
+            // Cross-village routes use cached streets/waypoints before an expensive direct solve.
         }
         else
         {
-            entity.World.Logger.Warning("[VsVillage] Sleep: no path to bed at " + targetPos + " (from " + startPos + ")");
-            // Tier-3 fallback: teleport-to-safe before giving up; otherwise villagers bounce between failed evals.
-            TeleportToSafeLocation();
-            if (reachedBed)
+            pathfinder.blockAccessor.Begin();
+            pathfinder.SetEntityCollisionBox(entity);
+            currentPath = pathfinder.FindPath(startPos, destination, InitialSearchDepth);
+            pathfinder.blockAccessor.Commit();
+            if (currentPath != null && currentPath.Count > 0)
             {
-                // nothing to do, ContinueExecute will handle the Lie animation
+                OnPathAcquired();
             }
-            else if (currentPath != null && currentPath.Count > 0)
+            else if (!fallbackTried && TryRouteFallback(startPos))
             {
-                currentPathIndex = 0;
-                stuck = false;
-                lastPosition = entity.Pos.XYZ.Clone();
-                stuckCheckTime = entity.World.ElapsedMilliseconds;
-                timesStuck = 0;
+                // Cached-return or waypoint route acquired.
             }
             else
             {
-                stuck = true;
+                VillageDiagnostics.WarnLimited(entity, "sleep-path", "[VsVillage] Sleep: no path to bed at " + targetPos + " (from " + startPos + ")");
+                RecordRouteFailure();
+                if (RecoveryTeleportReady()) TeleportToSafeLocation();
+                else stuck = true;
             }
         }
     }
 
     public override bool ContinueExecute(float dt)
     {
-        if (targetPos == null || stuck || currentPath == null) return false;
+        if (targetPos == null || stuck) return false;
 
         // Wakes a guard who was assigned a shift mid-sleep; this check sits ahead of the reachedBed
         // return below, so it ends the task even while lying down.
@@ -206,9 +222,16 @@ public class AiTaskVillagerSleep : AiTaskBase
 
         if (reachedBed) return entity.AnimManager.IsAnimationActive("Lie");
 
+        if (currentPath == null) return false;
         CheckIfStuck();
+        if (stuck) return false;
         if (currentPathIndex >= currentPath.Count)
         {
+            if (!IsAtBed())
+            {
+                RecordRouteFailure();
+                return false;
+            }
             StartSleeping();
             return true;
         }
@@ -237,7 +260,12 @@ public class AiTaskVillagerSleep : AiTaskBase
         {
             Vec3d wakePos = GetBedStandingPos(targetBedPos.ToVec3d());
             if (wakePos != null && IsPositionSafe(wakePos))
-                entity.TeleportTo(wakePos);
+            {
+                // Entering the bed uses SetPos as well. Move out the same way so waking does not
+                // emit a teleport event or inflate recovery-teleport diagnostics.
+                entity.Pos.SetPos(wakePos);
+                entity.Pos.Motion.Set(0.0, 0.0, 0.0);
+            }
         }
         targetPos = null;
         targetBedPos = null;
@@ -289,6 +317,9 @@ public class AiTaskVillagerSleep : AiTaskBase
 
     private void StartSleeping()
     {
+        routeFailureStartedAtMs = 0;
+        routeBackoff.Reset();
+        stuck = false;
         entity.Controls.WalkVector.Set(0.0, 0.0, 0.0);
         entity.Controls.StopAllMovement();
         entity.Pos.Motion.Set(0.0, 0.0, 0.0);
@@ -346,7 +377,7 @@ public class AiTaskVillagerSleep : AiTaskBase
 
         if (bestPos != null) return bestPos;
 
-        entity.World.Logger.Warning("[VsVillage] Sleep: no clear position around bed " + bedBlockPos + " - using bed center");
+        VillageDiagnostics.WarnLimited(entity, "sleep-bed", "[VsVillage] Sleep: no clear position around bed " + bedBlockPos + " - using bed center");
         return bedCenter;
     }
 
@@ -383,6 +414,7 @@ public class AiTaskVillagerSleep : AiTaskBase
             if (moved < threshold)
             {
                 timesStuck++;
+                RecordRouteFailure();
                 if (timesStuck <= 3)
                 {
                     if (now - lastRepathTime > 5000)
@@ -393,13 +425,25 @@ public class AiTaskVillagerSleep : AiTaskBase
                 }
                 else if (timesStuck >= 4)
                 {
-                    TeleportToSafeLocation();
+                    pathfinder.blockAccessor.Begin();
+                    pathfinder.SetEntityCollisionBox(entity);
+                    BlockPos startPos = pathfinder.GetStartPos(entity.Pos.XYZ);
+                    pathfinder.blockAccessor.Commit();
+                    if (!TryRouteFallback(startPos))
+                    {
+                        RecordRouteFailure();
+                        if (RecoveryTeleportReady()) TeleportToSafeLocation();
+                        else stuck = true;
+                    }
+                    else stuck = true;
                     timesStuck = 0;
                 }
             }
             else
             {
                 timesStuck = 0;
+                routeFailureStartedAtMs = 0;
+                routeBackoff.Reset();
             }
         }
         lastPosition = pos.Clone();
@@ -413,17 +457,66 @@ public class AiTaskVillagerSleep : AiTaskBase
         pathfinder.blockAccessor.Begin();
         pathfinder.SetEntityCollisionBox(entity);
         BlockPos startPos = pathfinder.GetStartPos(entity.Pos.XYZ);
-        List<VillagerPathNode> newPath = pathfinder.FindPath(startPos, targetPos.AsBlockPos);
+        List<VillagerPathNode> newPath = pathfinder.FindPath(startPos, targetPos.AsBlockPos, RepathSearchDepth);
         pathfinder.blockAccessor.Commit();
         if (newPath != null && newPath.Count > 0)
         {
             currentPath = newPath;
             currentPathIndex = 0;
+            return;
         }
-        else
+        if (TryRouteFallback(startPos)) return;
+
+        VillageDiagnostics.WarnLimited(entity, "sleep-repath", "[VsVillage] Sleep: no alternative path to bed for entity " + entity.EntityId);
+        RecordRouteFailure();
+    }
+
+    private void OnPathAcquired()
+    {
+        currentPathIndex = 0;
+        stuck = false;
+        reachedBed = false;
+        lastPosition = entity.Pos.XYZ.Clone();
+        stuckCheckTime = entity.World.ElapsedMilliseconds;
+        timesStuck = 0;
+    }
+
+    private static bool IsLongRoute(BlockPos start, BlockPos end)
+    {
+        int dx = start.X - end.X;
+        int dz = start.Z - end.Z;
+        return dx * dx + dz * dz >= LongRouteThresholdSq;
+    }
+
+    private void RecordRouteFailure()
+    {
+        long now = entity.World.ElapsedMilliseconds;
+        if (routeFailureStartedAtMs == 0) routeFailureStartedAtMs = now;
+        routeBackoff.Fail(now);
+    }
+
+    private bool RecoveryTeleportReady()
+    {
+        long now = entity.World.ElapsedMilliseconds;
+        return routeFailureStartedAtMs != 0 && now - routeFailureStartedAtMs >= RecoveryTeleportDelayMs;
+    }
+
+    // A matching cached return avoids another search. The waypoint graph is the
+    // next fallback; both must fail before TeleportToSafeLocation is allowed to fire.
+    private bool TryRouteFallback(BlockPos startPos)
+    {
+        if (targetPos == null) return false;
+        BlockPos destination = targetPos.AsBlockPos;
+
+        if (!VillagerRecovery.TryCachedReturnRoute(entity, destination, out List<VillagerPathNode> route))
         {
-            entity.World.Logger.Warning("[VsVillage] Sleep: no alternative path to bed for entity " + entity.EntityId);
+            route = VillagerRecovery.TryWaypointPath(entity, pathfinder, startPos, destination);
+            if (route == null) return false;
         }
+
+        currentPath = route;
+        OnPathAcquired();
+        return true;
     }
 
     // Returns true when this soldier's village has an active alarm.
@@ -443,8 +536,20 @@ public class AiTaskVillagerSleep : AiTaskBase
         return elapsed >= 0 && elapsed < AiTaskVillagerMeleeAttack.AlarmDurationMs;
     }
 
+    // Matches the GotoAndInteract recovery cooldown so a permanently unreachable bed cannot
+    // warp the villager home every few seconds for the whole night.
+    private long lastSafeTeleportMs = 0;
+    private const long SafeTeleportCooldownMs = 60_000L;
+
     private void TeleportToSafeLocation()
     {
+        long now = entity.World.ElapsedMilliseconds;
+        if (lastSafeTeleportMs != 0 && now - lastSafeTeleportMs < SafeTeleportCooldownMs)
+        {
+            stuck = true;
+            return;
+        }
+
         Vec3d dest = null;
         string label = "";
 
@@ -484,6 +589,8 @@ public class AiTaskVillagerSleep : AiTaskBase
         if (dest != null)
         {
             entity.TeleportTo(dest);
+            VillageDiagnostics.RecordTeleport("sleep-safe-" + label);
+            lastSafeTeleportMs = now;
             if (label == "bed") StartSleeping();
             else AttemptRepath();
         }
@@ -498,7 +605,7 @@ public class AiTaskVillagerSleep : AiTaskBase
     {
         if (pos == null) return false;
         IBlockAccessor ba = entity.World.BlockAccessor;
-        return FindGroundedStandingPos(ba, pos.AsBlockPos, scanDepth: 1) != null;
+        return FindGroundedStandingPos(ba, pos.AsBlockPos, scanDepth: 0) != null;
     }
 
     private Vec3d GetBedSleepPosition(BlockEntityVillagerBed bed)

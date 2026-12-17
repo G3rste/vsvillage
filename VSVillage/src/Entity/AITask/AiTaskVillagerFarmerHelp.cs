@@ -14,6 +14,8 @@ public class AiTaskVillagerFarmerHelp : AiTaskGotoAndInteract
     public AiTaskVillagerFarmerHelp(EntityAgent entity, JsonObject taskConfig, JsonObject aiConfig)
         : base(entity, taskConfig, aiConfig) { }
 
+    public override bool CanEverRun => base.CanEverRun && IsFarmer();
+
     protected override Vec3d GetTargetPos()
     {
         if (!IsFarmer()) return null;
@@ -27,7 +29,7 @@ public class AiTaskVillagerFarmerHelp : AiTaskGotoAndInteract
 
         // If any farmland near the workstation has a live crop or dead crop, farming tasks should fire instead.
         bool hasFarmingWork = false;
-        entity.Api.ModLoader.GetModSystem<POIRegistry>().GetNearestPoi(searchAnchor, maxDistance, poi =>
+        SystemCache<POIRegistry>.Get(entity.Api).GetNearestPoi(searchAnchor, maxDistance, poi =>
         {
             if (hasFarmingWork || !(poi is BlockEntityFarmland bef)) return false;
             if (bef.GetCrop() != null) { hasFarmingWork = true; return false; }
@@ -52,7 +54,9 @@ public class AiTaskVillagerFarmerHelp : AiTaskGotoAndInteract
         // No waypoints - wander within village radius.
         double angle = entity.World.Rand.NextDouble() * Math.PI * 2;
         double dist  = entity.World.Rand.NextDouble() * village.Radius * 0.8;
-        return village.EffectiveCenter().Add(Math.Cos(angle) * dist, 0, Math.Sin(angle) * dist);
+        pathfinder.blockAccessor.Begin();
+        BlockPos spot = pathfinder.GroundNear(village.EffectiveCenter().Add(Math.Cos(angle) * dist, 0, Math.Sin(angle) * dist).AsBlockPos, 16);
+        return spot?.ToVec3d().Add(0.5, 0, 0.5);
     }
 
     private bool IsFarmer() => entity?.Code?.Path?.EndsWith("-farmer") == true;

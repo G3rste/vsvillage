@@ -147,7 +147,7 @@ public class EntityBehaviorTravellingTrader : EntityBehavior
             string vid = VillageId;
             if (!string.IsNullOrEmpty(vid))
             {
-                entity.Api.ModLoader.GetModSystem<TravellingTraderManager>()
+                SystemCache<TravellingTraderManager>.Get(entity.Api)
                     ?.RegisterExistingTrader(entity.EntityId, GuardEntityId, vid, SpawnedTotalHours);
             }
 
@@ -174,7 +174,7 @@ public class EntityBehaviorTravellingTrader : EntityBehavior
             return;
         }
 
-        entity.Api.ModLoader.GetModSystem<TravellingTraderManager>()?.OnTraderDespawned(entity.EntityId, VillageId);
+        SystemCache<TravellingTraderManager>.Get(entity.Api)?.OnTraderDespawned(entity.EntityId, VillageId);
         long guardId = GuardEntityId;
         if (guardId != 0)
         {
@@ -205,7 +205,7 @@ public class EntityBehaviorTravellingTrader : EntityBehavior
         string villageId = VillageId;
         if (string.IsNullOrEmpty(villageId)) { DespawnSelf(); return; }
 
-        Village village = entity.Api.ModLoader.GetModSystem<VillageManager>()?.GetVillage(villageId);
+        Village village = SystemCache<VillageManager>.Get(entity.Api)?.GetVillage(villageId);
         if (village == null) { DespawnSelf(); return; }
 
         double dist = entity.Pos.XYZ.DistanceTo(village.EffectiveCenter());
@@ -271,7 +271,7 @@ public class EntityBehaviorTravellingTrader : EntityBehavior
             return;
 
         string villageId = VillageId;
-        Village village = entity.Api.ModLoader.GetModSystem<VillageManager>()?.GetVillage(villageId);
+        Village village = SystemCache<VillageManager>.Get(entity.Api)?.GetVillage(villageId);
         // Only cull by distance once leaving. Fresh arrivals spawn near the 55-block ring
         // and would otherwise be despawned before walking in, then instantly re-spawned.
         if (village != null && IsLeaving)
@@ -309,7 +309,7 @@ public class EntityBehaviorTravellingTrader : EntityBehavior
             LeavingStartedMs = entity.World.ElapsedMilliseconds;
             Log("Visit timer expired - beginning departure walk.");
             if (!string.IsNullOrEmpty(villageId)
-                && (entity.Api.ModLoader.GetModSystem<VillageGenerator>()?.Config?.ShowTravellingTraderMessages ?? true))
+                && (SystemCache<VillageGenerator>.Get(entity.Api)?.Config?.ShowTravellingTraderMessages ?? true))
             {
                 string traderName = entity.GetBehavior<EntityBehaviorNameTag>()?.DisplayName ?? "the travelling trader";
                 string villageName = !string.IsNullOrWhiteSpace(village?.Name) ? village.Name : Lang.Get("vsvillage:trader-village-unknown");

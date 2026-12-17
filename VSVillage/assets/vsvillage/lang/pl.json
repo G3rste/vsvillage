@@ -392,5 +392,11 @@
     "dialogue-mechbeforetimes": "Jednostka ta nie została powołana do współpracy z innymi Archiwami, w których przechowywane byłyby informacje, których szukasz. Dzięki mechanizmowi zegarowemu, który pozwala mi patrzeć przed siebie... a nie za siebie. Jeśli posiadam takie informacje, są one ograniczone.",
     "management-recover-villagers": "Odzyskaj wieśniaków",
     "management-recover-fixtures": "Odzyskaj urządzenia",
-    "management-dismiss-mechhelper": "Zwolnij opiekuna rozliczeń"
+    "management-dismiss-mechhelper": "Zwolnij opiekuna rozliczeń",
+    "villager-death-by-entity":"{0} ({1}) został zabity przez {2}.",
+    "villager-death-fall":"{0} ({1}) zginął wskutek upadku.",
+    "villager-death-drown":"{0} ({1}) utonął.",
+    "villager-death-void":"{0} ({1}) zginął w pustce.",
+    "villager-death-by-cause":"{0} ({1}) zmarł z powodu {2}.",
+    "villager-death-unknown":"{0} ({1}) zmarł."
 }

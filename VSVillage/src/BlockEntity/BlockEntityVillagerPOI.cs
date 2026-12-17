@@ -61,6 +61,9 @@ public abstract class BlockEntityVillagerPOI : BlockEntity
 				VillageId = village.Id;
 				VillageName = village.Name;
 				AddToVillage(village);
+				// Without this the corrected name never reaches disk, so BelongsToVillage keeps
+				// failing and re-registration repeats on every single chunk load.
+				MarkDirty();
 			}
 			else if (village == null && vm != null)
 			{

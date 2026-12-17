@@ -1,17 +1,55 @@
 using System.Text;
 using Vintagestory.API.Common;
 using Vintagestory.API.Config;
+using Vintagestory.API.Datastructures;
 
 namespace VsVillage;
 
 public class BlockEntityVillagerGuardPost : BlockEntityVillagerPOI
 {
+	// Second copy of the two watches, saved in this block's own chunk. The village record stays the
+	// live one; this is what re-seeds it when the post re-registers, instead of coming back empty.
+	public long DayOwnerId = -1L;
+
+	public long NightOwnerId = -1L;
+
 	public override void AddToVillage(Village village)
 	{
+		// Chunk reload re-runs registration whenever the cached village id/name drifts. Overwriting
+		// the entry here wiped both watches, which is what emptied posts after a reload.
+		if (village.GuardPosts.ContainsKey(Pos)) return;
+
 		village.GuardPosts[Pos] = new VillagerGuardPost
 		{
-			Pos = Pos
+			Pos = Pos,
+			DayOwnerId = DayOwnerId,
+			NightOwnerId = NightOwnerId
 		};
+		Api?.Logger.Notification("[VsVillage] Guard post at " + Pos + " registered to village '" + village.Name +
+			"' (day " + DayOwnerId + ", night " + NightOwnerId + ").");
+	}
+
+	// Called by every path that changes an owner, so the block copy never drifts from the village.
+	public void SyncFromVillage(VillagerGuardPost post)
+	{
+		if (post == null) return;
+		DayOwnerId = post.DayOwnerId;
+		NightOwnerId = post.NightOwnerId;
+		MarkDirty();
+	}
+
+	public override void FromTreeAttributes(ITreeAttribute tree, IWorldAccessor worldAccessForResolve)
+	{
+		base.FromTreeAttributes(tree, worldAccessForResolve);
+		DayOwnerId = tree.GetLong("guardDayOwnerId", -1L);
+		NightOwnerId = tree.GetLong("guardNightOwnerId", -1L);
+	}
+
+	public override void ToTreeAttributes(ITreeAttribute tree)
+	{
+		base.ToTreeAttributes(tree);
+		tree.SetLong("guardDayOwnerId", DayOwnerId);
+		tree.SetLong("guardNightOwnerId", NightOwnerId);
 	}
 
 	// Two owners, so the POI base's single OwnerName cannot represent this block. Opting out keeps

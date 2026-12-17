@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
@@ -47,7 +47,7 @@ public class AiTaskTravellingGuardStand : AiTaskBase
 	public AiTaskTravellingGuardStand(EntityAgent entity, JsonObject taskConfig, JsonObject aiConfig)
 		: base(entity, taskConfig, aiConfig)
 	{
-		_pathfinder = new VillagerAStarNew(entity.World.GetCachingBlockAccessor(synchronize: false, relight: false), entity.World, entity);
+		_pathfinder = VillagerAStarNew.For(entity);
 	}
 
 	public override bool ShouldExecute()
@@ -103,13 +103,14 @@ public class AiTaskTravellingGuardStand : AiTaskBase
 		if (_path == null || _path.Count == 0)
 		{
 			_consecutiveFailures++;
-			entity.World.Logger.Warning($"[TG:{entity.EntityId}] GuardStand: no path to post {_target} (attempt {_consecutiveFailures}).");
+			VillageDiagnostics.WarnLimited(entity, "guard-post", $"[TG:{entity.EntityId}] GuardStand: no path to post {_target} (attempt {_consecutiveFailures}).");
 			_stuck = true;
 
 			Vec3d safe = FindStandableAdjacentPos(stallPos);
 			if (_consecutiveFailures >= MaxFailuresBeforeTeleport && safe != null)
 			{
 				entity.TeleportTo(safe);
+				VillageDiagnostics.RecordTeleport("guard-post");
 				entity.World.Logger.Warning($"[TG:{entity.EntityId}] GuardStand: post unreachable, teleported to {safe}.");
 				_consecutiveFailures = 0;
 				_stuck = false;

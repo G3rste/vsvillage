@@ -8,6 +8,8 @@ public class BlockEntityVillagerBrazier : BlockEntityVillagerPOI
 	public override void Initialize(ICoreAPI api)
 	{
 		base.Initialize(api);
+		// The server's exchange already reaches clients; a client running this too swaps blocks on its own.
+		if (api.Side != EnumAppSide.Server) return;
 		RegisterGameTickListener((Action<float>)delegate
 		{
 			if (Api.World.Calendar.FullHourOfDay < 17)

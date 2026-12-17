@@ -1,6 +1,8 @@
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using Vintagestory.API.Common;
+using Vintagestory.API.Common.Entities;
 using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
 using Vintagestory.GameContent;
@@ -10,6 +12,7 @@ namespace VsVillage;
 public class AiTaskVillagerFillTrough : AiTaskGotoAndInteract
 {
 	private BlockEntityTrough nearestTrough;
+	private bool fillingPending;
 
 	private BlockPos lastTroughPos;
 
@@ -36,8 +39,11 @@ public class AiTaskVillagerFillTrough : AiTaskGotoAndInteract
 		}
 	}
 
+	public override bool CanEverRun => base.CanEverRun && IsShepherd();
+
 	protected override Vec3d GetTargetPos()
 	{
+		if (fillingPending) return null;
 		if (!IsShepherd())
 		{
 			return null;
@@ -48,7 +54,7 @@ public class AiTaskVillagerFillTrough : AiTaskGotoAndInteract
 		ReleaseClaim(lastTroughPos);
 		PurgeExpiredClaims(entity.World.ElapsedMilliseconds);
 
-		POIRegistry poiReg = entity.Api.ModLoader.GetModSystem<POIRegistry>();
+		POIRegistry poiReg = SystemCache<POIRegistry>.Get(entity.Api);
 		Vec3d myPos = entity.Pos.XYZ;
 		BlockPos skipPos = lastTroughPos;
 		nearestTrough = null;
@@ -176,12 +182,11 @@ public class AiTaskVillagerFillTrough : AiTaskGotoAndInteract
 		{
 			return;
 		}
-		Item item = (nearestTrough.Inventory[0].Empty ? entity.World.GetItem(new AssetLocation("grain-flax")) : nearestTrough.Inventory[0].Itemstack.Item);
-		if (item == null)
+		ItemSlot itemSlot = BuildFillSlot(nearestTrough);
+		if (itemSlot == null)
 		{
 			return;
 		}
-		ItemSlot itemSlot = new DummySlot(new ItemStack(item, 16));
 		ContentConfig contentConfig = ItemSlotTrough.getContentConfig(entity.Api.World, nearestTrough.contentConfigs, itemSlot);
 		if (contentConfig != null)
 		{
@@ -192,14 +197,21 @@ public class AiTaskVillagerFillTrough : AiTaskGotoAndInteract
 				AnimationSpeed = 1f,
 				BlendMode = EnumAnimationBlendMode.Average
 			}.Init());
-			// Capture the trough position for the delayed claim release.
-			BlockPos claimPos = nearestTrough.Pos.Copy();
+			BlockEntityTrough capturedTrough = nearestTrough;
+			BlockPos claimPos = capturedTrough.Pos.Copy();
+			fillingPending = true;
 			entity.World.RegisterCallback(delegate
 			{
-				PerformFilling(itemSlot, contentConfig);
-				// Release claim here, AFTER filling, so no other shepherd swoops
-				// in during the 1500 ms animation window before food is placed.
-				ReleaseClaim(claimPos);
+				try
+				{
+					if (entity.Alive && entity.World.BlockAccessor.GetBlockEntity(claimPos) == capturedTrough)
+						PerformFilling(itemSlot, contentConfig, capturedTrough);
+				}
+				finally
+				{
+					fillingPending = false;
+					ReleaseClaim(claimPos);
+				}
 			}, 1500);
 		}
 		else
@@ -213,11 +225,15 @@ public class AiTaskVillagerFillTrough : AiTaskGotoAndInteract
 	public override void FinishExecute(bool cancelled)
 	{
 		entity.AnimManager.StopAnimation("hoe-till");
-		// Release the claim if ApplyInteractionEffect was never called (e.g. task
-		// was cancelled before reaching the trough, or no contentConfig found).
-		// ReleaseClaim is safe to call redundantly - it's a no-op if already released.
-		ReleaseClaim(lastTroughPos);
 		base.FinishExecute(cancelled);
+		// Successful interaction schedules the fill; retain ownership until that callback completes.
+		if (!fillingPending) ReleaseClaim(lastTroughPos);
+	}
+
+	internal static void ClearStatics()
+	{
+		TroughClaimOwner.Clear();
+		TroughClaimTime.Clear();
 	}
 
 	private bool IsShepherd()
@@ -252,18 +268,18 @@ public class AiTaskVillagerFillTrough : AiTaskGotoAndInteract
 		recentlyFilledTroughs[pos.Copy()] = entity.World.ElapsedMilliseconds;
 	}
 
-	private void PerformFilling(ItemSlot itemSlot, ContentConfig contentConfig)
+	private void PerformFilling(ItemSlot itemSlot, ContentConfig contentConfig, BlockEntityTrough trough)
 	{
-		if (nearestTrough == null) return;
+		if (trough == null) return;
 
-		int transferred = itemSlot.TryPutInto(entity.World, nearestTrough.Inventory[0], contentConfig.QuantityPerFillLevel);
+		int transferred = itemSlot.TryPutInto(entity.World, trough.Inventory[0], contentConfig.QuantityPerFillLevel);
 		if (transferred > 0)
 		{
 			// Only mark filled and show particles when food was actually placed.
-			nearestTrough.Inventory[0].MarkDirty();
-			MarkTroughFilled(nearestTrough.Pos);
-			SimpleParticleProperties simpleParticleProperties = new SimpleParticleProperties(10f, 15f, ColorUtil.ToRgba(255, 255, 233, 83), nearestTrough.Position.AddCopy(-0.4, 0.8, -0.4), nearestTrough.Position.AddCopy(-0.6, 0.8, -0.6), new Vec3f(-0.25f, 0f, -0.25f), new Vec3f(0.25f, 0f, 0.25f), 2f, 1f, 0.2f);
-			simpleParticleProperties.MinPos = nearestTrough.Position.AddCopy(0.5, 1.0, 0.5);
+			trough.Inventory[0].MarkDirty();
+			MarkTroughFilled(trough.Pos);
+			SimpleParticleProperties simpleParticleProperties = new SimpleParticleProperties(10f, 15f, ColorUtil.ToRgba(255, 255, 233, 83), trough.Position.AddCopy(-0.4, 0.8, -0.4), trough.Position.AddCopy(-0.6, 0.8, -0.6), new Vec3f(-0.25f, 0f, -0.25f), new Vec3f(0.25f, 0f, 0.25f), 2f, 1f, 0.2f);
+			simpleParticleProperties.MinPos = trough.Position.AddCopy(0.5, 1.0, 0.5);
 			entity.World.SpawnParticles(simpleParticleProperties);
 		}
 		entity.AnimManager.StopAnimation("hoe-till");
@@ -283,6 +299,134 @@ public class AiTaskVillagerFillTrough : AiTaskGotoAndInteract
 		int stackSize = itemSlot.StackSize;
 		int maxStackSize = itemSlot.Itemstack.Collectible.MaxStackSize;
 		return stackSize < maxStackSize;
+	}
+
+	// === Feed selection ===
+
+	// Pasture with no fence returns no pen cells, so the served animals are taken from a radius instead.
+	private const float UnfencedFeedRadius = 12f;
+	private const float FeedYScan = 5f;
+
+	// Topping up keeps whatever is already in the trough. Only an empty one gets a fresh choice.
+	private ItemSlot BuildFillSlot(BlockEntityTrough trough)
+	{
+		ItemStack existing = trough.Inventory[0].Itemstack;
+		if (existing != null)
+		{
+			ItemStack topUp = existing.Clone();
+			topUp.StackSize = 16;
+			return new DummySlot(topUp);
+		}
+
+		ItemStack picked = PickFeedFor(trough);
+		if (picked != null)
+		{
+			return new DummySlot(picked);
+		}
+
+		// Nothing identifiable penned with it - the old fixed choice, so an undetected pen still gets fed.
+		Item flax = entity.World.GetItem(new AssetLocation("grain-flax"));
+		return flax == null ? null : new DummySlot(new ItemStack(flax, 16));
+	}
+
+	// Scores every content this trough accepts against the diets of the animals it actually serves,
+	// weighted by headcount so the majority species wins a mixed pen.
+	private ItemStack PickFeedFor(BlockEntityTrough trough)
+	{
+		ContentConfig[] configs = trough.contentConfigs;
+		if (configs == null || configs.Length == 0) return null;
+
+		Dictionary<string, DietCount> served = GatherServedDiets(trough);
+		if (served.Count == 0) return null;
+
+		ItemStack best = null;
+		int bestScore = 0;
+		foreach (ContentConfig cfg in configs)
+		{
+			// Wildcard contents (pressedmash-*) never resolve to one stack, so they are not fillable.
+			ItemStack stack = cfg?.Content?.ResolvedItemstack;
+			if (stack == null) continue;
+
+			int score = 0;
+			foreach (KeyValuePair<string, DietCount> pair in served)
+			{
+				if (pair.Value.Diet.Matches(stack)) score += pair.Value.Count;
+			}
+			// Strict > holds the first config in JSON order on a tie, so refills stay on one food.
+			if (score > bestScore)
+			{
+				bestScore = score;
+				best = stack;
+			}
+		}
+
+		if (best == null) return null;
+		ItemStack fill = best.Clone();
+		fill.StackSize = 16;
+		return fill;
+	}
+
+	// Pen is rooted on the trough, not the workstation: a shepherd tends pens she does not stand in,
+	// and each trough has to be judged by the animals penned with it.
+	private Dictionary<string, DietCount> GatherServedDiets(BlockEntityTrough trough)
+	{
+		var served = new Dictionary<string, DietCount>();
+		BlockPos troughPos = trough.Pos;
+		BlockTroughBase troughBlock = trough.Block as BlockTroughBase;
+
+		HashSet<(int x, int z)> cells = VillagerHireRequirementChecker.GetPenCells(troughPos, entity.Api);
+		float radius = cells.Count == 0 ? UnfencedFeedRadius : CellReach(cells, troughPos);
+
+		Vec3d centre = troughPos.ToVec3d().Add(0.5, 0.5, 0.5);
+		Entity[] nearby = entity.World.GetEntitiesAround(centre, radius, FeedYScan);
+		foreach (Entity e in nearby)
+		{
+			if (!VillagerHireRequirementChecker.IsLivestockEntity(e)) continue;
+
+			BlockPos ePos = e.Pos.XYZ.AsBlockPos;
+			if (cells.Count > 0 && !cells.Contains((ePos.X, ePos.Z))) continue;
+
+			// Vanilla refuses the wrong-size trough at eat time, so filling for these feeds nobody.
+			string path = e.Code.Path;
+			if (troughBlock != null && troughBlock.UnsuitableForEntity(path)) continue;
+
+			if (served.TryGetValue(path, out DietCount hit))
+			{
+				served[path] = new DietCount(hit.Diet, hit.Count + 1);
+				continue;
+			}
+
+			CreatureDiet diet = e.Properties?.Attributes?["creatureDiet"].AsObject<CreatureDiet>();
+			if (diet == null) continue;
+			served[path] = new DietCount(diet, 1);
+		}
+		return served;
+	}
+
+	// Cells reach MaxPenRadius per axis, so a radius cut to one axis would clip the pen's corners.
+	private static float CellReach(HashSet<(int x, int z)> cells, BlockPos from)
+	{
+		double worstSq = 0.0;
+		foreach (var (cx, cz) in cells)
+		{
+			double dx = cx - from.X;
+			double dz = cz - from.Z;
+			double sq = dx * dx + dz * dz;
+			if (sq > worstSq) worstSq = sq;
+		}
+		return (float)Math.Sqrt(worstSq) + 2f;
+	}
+
+	private readonly struct DietCount
+	{
+		public readonly CreatureDiet Diet;
+		public readonly int Count;
+
+		public DietCount(CreatureDiet diet, int count)
+		{
+			Diet = diet;
+			Count = count;
+		}
 	}
 
 	// === Claim helpers ===

@@ -27,6 +27,8 @@ public class AiTaskVillagerBuild : AiTaskGotoAndInteract
         applicable = string.IsNullOrEmpty(onlyFor) || (entity.Code?.Path?.EndsWith(onlyFor) ?? false);
     }
 
+    public override bool CanEverRun => base.CanEverRun && applicable;
+
     public override bool ShouldExecute()
     {
         if (!applicable) return false;
@@ -73,7 +75,7 @@ public class AiTaskVillagerBuild : AiTaskGotoAndInteract
         IBlockAccessor ba = entity.World.BlockAccessor;
 
         BlockEntityBuildingMarker be = activeBe;
-        BuildingCatalog catalog = entity.World.Api.ModLoader.GetModSystem<BuildingCatalog>();
+        BuildingCatalog catalog = SystemCache<BuildingCatalog>.Get(entity.World.Api);
         BuildingDefinition def = (be != null && catalog != null) ? catalog.Get(be.SelectedSchematicId) : null;
 
         int sx = def?.SizeX ?? 3;
@@ -127,11 +129,11 @@ public class AiTaskVillagerBuild : AiTaskGotoAndInteract
         return markerStandPos;
     }
 
-    protected override bool InteractionPossible()
+    protected override bool CanInteractFrom(Vec3d pos)
     {
         if (targetPos == null) return false;
-        double dx = entity.Pos.X - targetPos.X;
-        double dz = entity.Pos.Z - targetPos.Z;
+        double dx = pos.X - targetPos.X;
+        double dz = pos.Z - targetPos.Z;
         return dx * dx + dz * dz < 1.5;
     }
 

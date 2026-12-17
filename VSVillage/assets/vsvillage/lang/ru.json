@@ -392,5 +392,11 @@
     "dialogue-mechbeforetimes": "Это подразделение не было создано для взаимодействия с другими Архивами, в которых могла бы храниться искомая вами информация. Часовой механизм заставляет меня смотреть вперед... а не назад. Если у меня и есть такая информация, то она ограничена.",
     "management-recover-villagers": "Восстановить жителей деревни",
     "management-recover-fixtures": "Восстановить приспособления",
-    "management-dismiss-mechhelper": "Уволить хранителя поселения"
+    "management-dismiss-mechhelper": "Уволить хранителя поселения",
+    "villager-death-by-entity":"{0} ({1}) был убит {2}.",
+    "villager-death-fall":"{0} ({1}) погиб при падении.",
+    "villager-death-drown":"{0} ({1}) утонул.",
+    "villager-death-void":"{0} ({1}) погиб в пустоте.",
+    "villager-death-by-cause":"{0} ({1}) умер от {2}.",
+    "villager-death-unknown":"{0} ({1}) умер."
 }

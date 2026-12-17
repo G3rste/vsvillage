@@ -392,5 +392,11 @@
     "dialogue-mechbeforetimes": "Tato jednotka nebyla vytvořena pro propojení s jinými archivy, které by uchovávaly informace, které hledáte. Jsem nastaven díky hodinovému strojku, který mě žene dívat se dopředu... ne dozadu. Pokud takové informace mám, jsou omezené.",
     "management-recover-villagers": "Obnovte vesničany",
     "management-recover-fixtures": "Obnovit svítidla",
-    "management-dismiss-mechhelper": "Propustit správce vypořádání"
+    "management-dismiss-mechhelper": "Propustit správce vypořádání",
+    "villager-death-by-entity":"{0} ({1}) byl zabit {2}.",
+    "villager-death-fall":"{0} ({1}) zemřel po pádu.",
+    "villager-death-drown":"{0} ({1}) se utopil.",
+    "villager-death-void":"{0} ({1}) zemřel v prázdnotě.",
+    "villager-death-by-cause":"{0} ({1}) zemřel následkem {2}.",
+    "villager-death-unknown":"{0} ({1}) zemřel."
 }

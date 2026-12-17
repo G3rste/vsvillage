@@ -185,7 +185,7 @@ public class AiTaskVillagerMeleeAttack : AiTaskMeleeAttack
 		if (!firstReportInWindow) return;
 
 		// Alarm and rally state above always updates; only the chat line is configurable.
-		if (!(entity.Api.ModLoader.GetModSystem<VillageGenerator>()?.Config?.ShowGuardAlertMessages ?? true)) return;
+		if (!(SystemCache<VillageGenerator>.Get(entity.Api)?.Config?.ShowGuardAlertMessages ?? true)) return;
 
 		// Compose the message.
 		string soldierName = entity.WatchedAttributes.GetString("nametag");

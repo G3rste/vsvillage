@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
@@ -18,7 +18,9 @@ public class AiTaskTravellingTraderStand : AiTaskBase
 
     private const int MaxTimesStuck = 4;
 
-    private const int MaxFailuresBeforeTeleport = 5;
+    private const int DirectSearchDepth = 8000;
+
+    private const long RecoveryTeleportDelayMs = 60_000L;
 
     private VillagerAStarNew _pathfinder;
 
@@ -42,10 +44,14 @@ public class AiTaskTravellingTraderStand : AiTaskBase
     // same failing A*, so without a cross-run count an unreachable stall retries forever.
     private int _consecutiveFailures;
 
+    private long _firstFailureMs;
+
+    private readonly RouteBackoff _routeBackoff = new RouteBackoff();
+
     public AiTaskTravellingTraderStand(EntityAgent entity, JsonObject taskConfig, JsonObject aiConfig)
         : base(entity, taskConfig, aiConfig)
     {
-        _pathfinder = new VillagerAStarNew(entity.World.GetCachingBlockAccessor(synchronize: false, relight: false), entity.World, entity);
+        _pathfinder = VillagerAStarNew.For(entity);
     }
 
     public override bool ShouldExecute()
@@ -62,6 +68,7 @@ public class AiTaskTravellingTraderStand : AiTaskBase
         // Departure (priority 8.5) outranks this task, but never race it: teleporting a
         // leaving trader back to the stall would undo the departure entirely.
         if (beh.IsLeaving) return false;
+        if (_routeBackoff.Waiting(entity.World.ElapsedMilliseconds, entity.Pos.AsBlockPos, beh.MarketStallPos)) return false;
 
         BlockPos stall = beh.MarketStallPos;
         if (stall == null)
@@ -101,11 +108,16 @@ public class AiTaskTravellingTraderStand : AiTaskBase
         if (TryPath(stallPos)) return;
 
         _consecutiveFailures++;
-        entity.World.Logger.Warning($"[TT:{entity.EntityId}] TraderStand: no path to stall {stallPos} (attempt {_consecutiveFailures}).");
+        long now = entity.World.ElapsedMilliseconds;
+        if (_firstFailureMs == 0) _firstFailureMs = now;
+        _routeBackoff.Fail(now);
+        VillageDiagnostics.WarnLimited(entity, "trader-stall", $"[TT:{entity.EntityId}] TraderStand: no path to stall {stallPos} (attempt {_consecutiveFailures}).");
 
-        if (_consecutiveFailures >= MaxFailuresBeforeTeleport && TryTeleportToStall(stallPos))
+        if (now - _firstFailureMs >= RecoveryTeleportDelayMs && TryTeleportToStall(stallPos))
         {
             _consecutiveFailures = 0;
+            _firstFailureMs = 0;
+            _routeBackoff.Reset();
             if (entity.Pos.SquareDistanceTo(_target) < ArrivalSq)
             {
                 Arrive(beh);
@@ -177,7 +189,7 @@ public class AiTaskTravellingTraderStand : AiTaskBase
             _pathfinder.blockAccessor.Begin();
             _pathfinder.SetEntityCollisionBox(entity);
             BlockPos start = _pathfinder.GetStartPos(entity.Pos.XYZ);
-            _path = _pathfinder.FindPath(start, stallPos, 20000);
+            _path = _pathfinder.FindPath(start, stallPos, DirectSearchDepth);
         }
         finally
         {
@@ -191,6 +203,8 @@ public class AiTaskTravellingTraderStand : AiTaskBase
         _lastPos = entity.Pos.XYZ.Clone();
         _stuckCheckTime = entity.World.ElapsedMilliseconds;
         _consecutiveFailures = 0;
+        _firstFailureMs = 0;
+        _routeBackoff.Reset();
         return true;
     }
 
@@ -207,6 +221,7 @@ public class AiTaskTravellingTraderStand : AiTaskBase
                 if (!IsStandable(ba, cand)) continue;
 
                 entity.TeleportTo(cand.ToVec3d().Add(0.5, 0.0, 0.5));
+                VillageDiagnostics.RecordTeleport("trader-stall");
                 entity.World.Logger.Warning($"[TT:{entity.EntityId}] TraderStand: stall {stallPos} unreachable, teleported to {cand}.");
                 return true;
             }

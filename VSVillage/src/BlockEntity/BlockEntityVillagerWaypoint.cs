@@ -1,4 +1,4 @@
-using Vintagestory.API.Common;
+﻿using Vintagestory.API.Common;
 
 namespace VsVillage;
 
@@ -8,8 +8,14 @@ public class BlockEntityVillagerWaypoint : BlockEntityVillagerPOI
 	{
 		if (village != null && Api.Side == EnumAppSide.Server)
 		{
-			village.Waypoints.Add(Pos);
-			village.BuildWaypointGraph();
+			// Add reports whether this is genuinely new. Re-registering on chunk load used to rebuild
+			// the whole graph regardless, which is where the repeated rebuilds came from.
+			if (village.Waypoints.Add(Pos))
+			{
+				village.Api?.Logger.Notification("[VsVillage] Waypoint added at " + Pos + " to '" + village.Name
+					+ "' (" + village.Waypoints.Count + " placed).");
+				village.RequestWaypointGraphRebuild();
+			}
 		}
 	}
 

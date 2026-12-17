@@ -15,6 +15,8 @@ public class AiTaskVillagerGather : AiTaskBase
 {
 	private const float WalkSpeed = 0.014f;
 	private const double ArrivalDistanceSq = 2.25; // 1.5 block radius
+	private const int DirectSearchDepth = 6000;
+	private const int LongRouteThresholdSq = 24 * 24;
 
 	private VillagerAStarNew pathfinder;
 	private List<VillagerPathNode> currentPath;
@@ -25,13 +27,16 @@ public class AiTaskVillagerGather : AiTaskBase
 	private long stuckCheckTime;
 	private int timesStuck;
 
+	private readonly RouteBackoff routeBackoff = new RouteBackoff();
+	private long gatherSeenAtMs = -1;
+
 	private bool reachedStation;
 	private bool stuck;
 
 	public AiTaskVillagerGather(EntityAgent entity, JsonObject taskConfig, JsonObject aiConfig)
 		: base(entity, taskConfig, aiConfig)
 	{
-		pathfinder = new VillagerAStarNew(entity.World.GetCachingBlockAccessor(synchronize: false, relight: false), entity.World, entity);
+		pathfinder = VillagerAStarNew.For(entity);
 	}
 
 	// === Lifecycle ===
@@ -39,9 +44,14 @@ public class AiTaskVillagerGather : AiTaskBase
 	public override bool ShouldExecute()
 	{
 		EntityBehaviorVillager beh = entity.GetBehavior<EntityBehaviorVillager>();
-		if (beh?.Village?.IsGatherActive != true) return false;
+		if (beh?.Village?.IsGatherActive != true) { gatherSeenAtMs = -1; return false; }
 		if (reachedStation) return true; // already there - keep idling
-		return cooldownUntilMs <= entity.World.ElapsedMilliseconds;
+		long now = entity.World.ElapsedMilliseconds;
+		if (gatherSeenAtMs < 0) gatherSeenAtMs = now;
+		// Spread over five seconds so a whole village does not search in the same tick.
+		if (now - gatherSeenAtMs < VillagerRecovery.StaggerMs(entity)) return false;
+		if (routeBackoff.Waiting(now, entity.Pos.AsBlockPos)) return false;
+		return cooldownUntilMs <= now;
 	}
 
 	public override void StartExecute()
@@ -65,16 +75,34 @@ public class AiTaskVillagerGather : AiTaskBase
 		pathfinder.blockAccessor.Begin();
 		pathfinder.SetEntityCollisionBox(entity);
 		BlockPos start = pathfinder.GetStartPos(entity.Pos.XYZ);
-		currentPath = pathfinder.FindPath(start, targetPos.AsBlockPos, 10000);
 		pathfinder.blockAccessor.Commit();
+
+		BlockPos destination = targetPos.AsBlockPos;
+		int dx = start.X - destination.X;
+		int dz = start.Z - destination.Z;
+		bool waypointTried = dx * dx + dz * dz >= LongRouteThresholdSq;
+		if (waypointTried)
+			currentPath = VillagerRecovery.TryWaypointPath(entity, pathfinder, start, destination);
+
+		if (currentPath == null || currentPath.Count == 0)
+		{
+			pathfinder.blockAccessor.Begin();
+			pathfinder.SetEntityCollisionBox(entity);
+			currentPath = pathfinder.FindPath(start, destination, DirectSearchDepth);
+			pathfinder.blockAccessor.Commit();
+		}
+		if ((currentPath == null || currentPath.Count == 0) && !waypointTried)
+			currentPath = VillagerRecovery.TryWaypointPath(entity, pathfinder, start, destination);
 
 		if (currentPath == null || currentPath.Count == 0)
 		{
 			// Could not find a path - give up for this tick.
 			stuck = true;
+			routeBackoff.Fail(entity.World.ElapsedMilliseconds);
 			return;
 		}
 
+		routeBackoff.Reset();
 		currentPathIndex = 0;
 		lastPosition = entity.Pos.XYZ.Clone();
 		stuckCheckTime = entity.World.ElapsedMilliseconds;

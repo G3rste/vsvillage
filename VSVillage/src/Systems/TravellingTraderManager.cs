@@ -74,6 +74,10 @@ public class TravellingTraderManager : ModSystem
     // Per-village TotalHours of the last spawn. Persisted so the cooldown survives restarts and chunk unloads.
     private readonly ConcurrentDictionary<string, double> _lastVisitHours = new ConcurrentDictionary<string, double>();
 
+    // Villages whose whole scan area was loaded and held no stall. Asked again after a day or
+    // as soon as anyone places a stall.
+    private readonly ConcurrentDictionary<string, double> _noStallUntilHours = new ConcurrentDictionary<string, double>();
+
     private ICoreServerAPI _sapi;
 
     private const int MarketStallScanRadius = 75;
@@ -91,6 +95,11 @@ public class TravellingTraderManager : ModSystem
         // Persist _active so OnTick after restart doesn't dup-spawn before the trader's Initialize re-registers itself.
         api.Event.SaveGameLoaded += OnSaveGameLoaded;
         api.Event.GameWorldSave  += OnGameWorldSave;
+        api.Event.DidPlaceBlock += (player, oldBlockId, sel, stack) =>
+        {
+            if (_noStallUntilHours.IsEmpty || sel?.Position == null) return;
+            if (IsMarketStall(api.World.BlockAccessor.GetBlock(sel.Position))) _noStallUntilHours.Clear();
+        };
 
         api.Logger.Debug("[TravellingTraderManager] Started.");
     }
@@ -265,6 +274,7 @@ public class TravellingTraderManager : ModSystem
         {
             if (_active.ContainsKey(village.Id) || village.Beds.Count == 0 || village.Workstations.Count == 0) continue;
             if (_lastVisitHours.TryGetValue(village.Id, out double last) && nowHours - last < cooldownHours) continue;
+            if (_noStallUntilHours.TryGetValue(village.Id, out double until) && nowHours < until) continue;
             if (_sapi.World.Rand.NextDouble() <= 0.20) TrySpawn(village);
         }
     }
@@ -377,12 +387,18 @@ public class TravellingTraderManager : ModSystem
         return stall;
     }
 
+    private static bool IsMarketStall(Block b)
+        => b?.Code?.Domain == "vsvillage" && b.Code.Path?.StartsWith("marketstall") == true;
+
     private BlockPos ScanForMarketStallBlock(Village village, IBlockAccessor ba)
     {
         int r = Math.Min(village.Radius, MarketStallScanRadius);
         int dyMax = 8;
         int cy = village.EffectiveCenterY();
         BlockPos tmp = new BlockPos(0);
+        bool allLoaded = true;
+        long lastChunk = long.MinValue;
+        bool chunkLoaded = false;
         for (int dx = -r; dx <= r; dx++)
         {
             for (int dz = -r; dz <= r; dz++)
@@ -392,16 +408,20 @@ public class TravellingTraderManager : ModSystem
                 for (int dy = dyMax; dy >= -dyMax; dy--)
                 {
                     tmp.Set(wx, cy + dy, wz);
+                    if (!ba.IsValidPos(tmp)) continue;
                     // Skip unloaded chunks rather than reading bogus air from them.
-                    if (!ba.IsValidPos(tmp) || ba.GetChunkAtBlockPos(tmp) == null) continue;
-                    Block b = ba.GetBlock(tmp);
-                    if (b != null && b.Code?.Domain == "vsvillage" && b.Code?.Path?.StartsWith("marketstall") == true)
+                    long chunkKey = ((long)(wx >> 5) << 42) ^ ((long)((cy + dy) >> 5) << 32) ^ (uint)(wz >> 5);
+                    if (chunkKey != lastChunk)
                     {
-                        return tmp.Copy();
+                        lastChunk = chunkKey;
+                        chunkLoaded = ba.GetChunkAtBlockPos(tmp) != null;
+                        allLoaded &= chunkLoaded;
                     }
+                    if (chunkLoaded && IsMarketStall(ba.GetBlock(tmp))) return tmp.Copy();
                 }
             }
         }
+        if (allLoaded) _noStallUntilHours[village.Id] = _sapi.World.Calendar.TotalHours + _sapi.World.Calendar.HoursPerDay;
         return null;
     }
 

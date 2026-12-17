@@ -7,7 +7,7 @@ using Vintagestory.GameContent;
 
 namespace VsVillage;
 
-public class AiTaskVillagerRangedAttack : AiTaskBaseTargetable
+public class AiTaskVillagerRangedAttack : AiTaskBaseTargetable, IVillagerTask
 {
 	private int durationMs;
 
@@ -96,6 +96,8 @@ public class AiTaskVillagerRangedAttack : AiTaskBaseTargetable
 		}.Init();
 		damage = taskConfig["damage"].AsFloat(3f);
 	}
+
+	public bool CanEverRun => _isApplicableToThisEntity && projectileType != null;
 
 	public override bool ShouldExecute()
 	{
@@ -199,6 +201,8 @@ public class AiTaskVillagerRangedAttack : AiTaskBaseTargetable
 			val.ProjectileStack = new ItemStack();
 			val.DropOnImpactChance = 0f;
 			val.World = entity.World;
+			// Marked on the arrow so it can pass friendly villagers without hurting them.
+			val.WatchedAttributes.SetBool(VillagerArrowFriendlyFire.ArrowKey, true);
 			Vec3d vec3d = entity.Pos.AheadCopy(0.5).XYZ.AddCopy(0.0, entity.LocalEyePos.Y, 0.0);
 			Vec3d vec3d2 = targetEntity.Pos.XYZ.AddCopy(0.0, targetEntity.LocalEyePos.Y, 0.0);
 			double num2 = Math.Pow(vec3d.SquareDistanceTo(vec3d2), 0.1);

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Vintagestory.API.Common;
 using Vintagestory.API.Common.Entities;
@@ -8,7 +8,7 @@ using Vintagestory.GameContent;
 
 namespace VsVillage;
 
-public abstract class AiTaskGotoAndInteract : AiTaskBase
+public abstract class AiTaskGotoAndInteract : AiTaskBase, IVillagerTask
 {
     protected float moveSpeed;
 
@@ -38,16 +38,34 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
 
     protected long lastRepathTime;
 
-    // Proactive obstacle state. Pause 500ms when blocked, then ONE repath attempt;
-    // if still blocked, fall back to a path that ignores crowd avoidance.
+    // Traffic state. blockedSinceMs is when the current wait began, blockedRepathTried gates the
+    // single detour a villager that outranks the holder is allowed before it drops the task.
     private long blockedSinceMs;
     private bool blockedRepathTried;
+
+    private const long TrafficWaitLimitMs = 3000L;
+    private const long TrafficTargetCooldownMs = 10_000L;
+    private Vec3d trafficCooldownTarget;
+    private long trafficCooldownUntilMs;
+    private int consecutiveTrafficAbandons;
 
     // Consecutive AttemptRepath failures. Past the cap the task abandons instead of rerunning a
     // full-budget A* every 3s, which pinned the server whenever a target was unreachable.
     private int repathFailures;
     private const int MaxRepathFailures = 3;
-    private bool crowdAvoidanceDisabledForThisPath;
+
+    // Failed destinations used to restart a full-budget search every couple of seconds. That is
+    // especially expensive when many villagers discover the same broken target at once.
+    private long routeFailureStartedAtMs;
+    private BlockPos routeFailureTarget;
+    private readonly RouteBackoff routeBackoff = new RouteBackoff();
+    private const long RecoveryTeleportDelayMs = 60_000L;
+    private const int LongRouteThresholdSq = 24 * 24;
+
+    // Combat tasks chase a moving goal, so they search less per try and wait less after a miss.
+    protected virtual int InitialSearchDepth => 6000;
+    protected virtual int RepathSearchDepth => 3000;
+    protected virtual int FailureCapMs => RouteBackoff.DefaultCapMs;
 
     // Scheduled gather tasks (mayor meetup, brazier socialize) override to false
     // because N villagers converging on one point would deadlock the avoidance.
@@ -111,7 +129,7 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
             EaseInSpeed  = 3f,
             EaseOutSpeed = 3f
         }.Init();
-        pathfinder = new VillagerAStarNew(entity.World.GetCachingBlockAccessor(synchronize: false, relight: false), entity.World, entity);
+        pathfinder = VillagerAStarNew.For(entity);
         lastPosition = null;
         stuckCheckTime = 0L;
         timesStuck = 0;
@@ -161,6 +179,8 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
         return null;
     }
 
+    public virtual bool CanEverRun => SuffixGatePasses();
+
     public override bool ShouldExecute()
     {
         if (!PreconditionsSatisfied()) return false;
@@ -168,15 +188,45 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
 
         // Vanilla cooldownUntilMs is an absolute timestamp; gate on it alone (don't add lastExecution).
         long elapsedMilliseconds = entity.World.ElapsedMilliseconds;
+        if (routeBackoff.Waiting(elapsedMilliseconds, entity.Pos.AsBlockPos, routeFailureTarget, FailureCapMs)) return false;
         if (targetSearchIntervalMs + lastSearch < elapsedMilliseconds && cooldownUntilMs < elapsedMilliseconds)
         {
             lastSearch = elapsedMilliseconds;
             targetPos = GetTargetPos();
         }
+
+        // Standing down from a target we just abandoned in traffic, so the priority system gets a
+        // chance to pick something else rather than us walking back into the same jam.
+        if (targetPos != null && trafficCooldownTarget != null && elapsedMilliseconds < trafficCooldownUntilMs
+            && targetPos.SquareDistanceTo(trafficCooldownTarget) < 4.0) return false;
+
         return targetPos != null && cooldownUntilMs < elapsedMilliseconds;
     }
 
     protected abstract Vec3d GetTargetPos();
+
+    // Counts failed trips to the current target, so each retry of a snapped one uses another side.
+    private int standAttempt;
+
+    private BlockPos RouteEnd()
+    {
+        pathfinder.blockAccessor.Begin();
+        BlockPos raw = targetPos.AsBlockPos;
+        BlockPos end = pathfinder.ReachableNear(raw, entity.Pos.XYZ, standAttempt, CanInteractFrom);
+        standCell = end.Equals(raw) ? null : end;
+        return end;
+    }
+
+    // Walking stops up to half a block short of a cell's centre, which can be just outside reach of
+    // the target, so standing in the chosen cell counts as arriving.
+    private BlockPos standCell;
+
+    private bool InStandCell()
+    {
+        if (standCell == null || Math.Abs(entity.Pos.InternalY - standCell.InternalY) > 1.1) return false;
+        double dx = entity.Pos.X - (standCell.X + 0.5), dz = entity.Pos.Z - (standCell.Z + 0.5);
+        return dx * dx + dz * dz < 0.36;
+    }
 
     public override void StartExecute()
     {
@@ -185,35 +235,66 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
         pathfinder.blockAccessor.Begin();
         pathfinder.SetEntityCollisionBox(entity);
         BlockPos startPos = pathfinder.GetStartPos(entity.Pos.XYZ);
-        BlockPos asBlockPos = targetPos.AsBlockPos;
-        currentPath = pathfinder.FindPath(startPos, asBlockPos);
+        BlockPos rawTarget = targetPos.AsBlockPos;
+        if (routeFailureTarget == null || !routeFailureTarget.Equals(rawTarget))
+        {
+            routeFailureStartedAtMs = 0;
+            routeFailureTarget = rawTarget.Copy();
+            standAttempt = 0;
+        }
+        BlockPos asBlockPos = RouteEnd();
         pathfinder.blockAccessor.Commit();
-        if (currentPath != null && currentPath.Count > 0)
+
+        // Try a cached return only when its endpoints match this trip.
+        // Cross-village trips use the waypoint graph before one large direct solve.
+        bool waypointTried = false;
+        if (TryCachedReturnRoute(asBlockPos))
         {
-            OnPathAcquired();
+            // State set by TryCachedReturnRoute.
         }
-        else if (TryWaypointRoute(startPos, asBlockPos))
+        else if (IsLongRoute(startPos, asBlockPos) && (waypointTried = true) && TryWaypointRoute(startPos, asBlockPos))
         {
-            // Tier-2 waypoint route succeeded; state set inside.
-        }
-        else if (TryRecoveryTeleportToMayor())
-        {
-            // Tier-3 fallback: teleport to mayor and retry direct pathfind.
-            pathfinder.blockAccessor.Begin();
-            startPos = pathfinder.GetStartPos(entity.Pos.XYZ);
-            currentPath = pathfinder.FindPath(startPos, asBlockPos);
-            pathfinder.blockAccessor.Commit();
-            if (currentPath != null && currentPath.Count > 0) OnPathAcquired();
-            else stuck = true;
+            // State set by TryWaypointRoute.
         }
         else
         {
-            stuck = true;
+            pathfinder.blockAccessor.Begin();
+            pathfinder.SetEntityCollisionBox(entity);
+            currentPath = pathfinder.FindPath(startPos, asBlockPos, InitialSearchDepth, FailureCapMs);
+            pathfinder.blockAccessor.Commit();
+
+            if (currentPath != null && currentPath.Count > 0)
+            {
+                VillagerRecovery.RememberRoute(entity, currentPath);
+                OnPathAcquired();
+            }
+            else if (!waypointTried && TryWaypointRoute(startPos, asBlockPos))
+            {
+                // State set by TryWaypointRoute.
+            }
+            else
+            {
+                RecordRouteFailure();
+                if (TryRecoveryTeleportToMayor())
+                {
+                    // Last resort after a sustained failure: retry once from a safe village cell.
+                    pathfinder.blockAccessor.Begin();
+                    pathfinder.SetEntityCollisionBox(entity);
+                    startPos = pathfinder.GetStartPos(entity.Pos.XYZ);
+                    currentPath = pathfinder.FindPath(startPos, asBlockPos, RepathSearchDepth, FailureCapMs);
+                    pathfinder.blockAccessor.Commit();
+                    if (currentPath != null && currentPath.Count > 0) OnPathAcquired();
+                    else stuck = true;
+                }
+                else
+                {
+                    stuck = true;
+                }
+            }
         }
         blockedSinceMs = 0;
         blockedRepathTried = false;
         repathFailures = 0;
-        crowdAvoidanceDisabledForThisPath = false;
         base.StartExecute();
     }
 
@@ -227,57 +308,36 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
         timesStuck = 0;
     }
 
-    // Hard cap so we don't path leg-A* across half the map to reach a distant waypoint.
-    private const int MaxWaypointSeekRadius = 40;
+    private static bool IsLongRoute(BlockPos start, BlockPos end)
+    {
+        int dx = start.X - end.X;
+        int dz = start.Z - end.Z;
+        return dx * dx + dz * dz >= LongRouteThresholdSq;
+    }
 
-    // HPA*-style fallback: route via village waypoint graph, A* per leg, stitch into one path.
+    private void RecordRouteFailure()
+    {
+        long now = entity.World.ElapsedMilliseconds;
+        if (routeFailureStartedAtMs == 0) routeFailureStartedAtMs = now;
+        routeBackoff.Fail(now, FailureCapMs);
+        standAttempt++;
+    }
+
     private bool TryWaypointRoute(BlockPos startPos, BlockPos endPos)
     {
-        Village village = entity.GetBehavior<EntityBehaviorVillager>()?.Village;
-        if (village == null || village.WaypointGraph == null || village.WaypointGraph.Count < 2) return false;
-
-        BlockPos nearestStart = village.FindNearesWaypoint(startPos);
-        BlockPos nearestEnd = village.FindNearesWaypoint(endPos);
-        if (nearestStart == null || nearestEnd == null || nearestStart.Equals(nearestEnd)) return false;
-        if (nearestStart.ManhattanDistance(startPos) > MaxWaypointSeekRadius) return false;
-        if (nearestEnd.ManhattanDistance(endPos) > MaxWaypointSeekRadius) return false;
-        if (!village.WaypointGraph.TryGetValue(nearestStart, out VillageWaypoint startWp)) return false;
-        if (!village.WaypointGraph.TryGetValue(nearestEnd, out VillageWaypoint endWp)) return false;
-
-        List<VillageWaypoint> seq = startWp.FindPath(endWp, village.WaypointGraph.Count);
-        if (seq == null || seq.Count < 2) return false;
-        if (!seq[seq.Count - 1].Equals(endWp)) return false;
-
-        List<VillagerPathNode> combined = new List<VillagerPathNode>();
-        BlockPos legFrom = startPos;
-        pathfinder.blockAccessor.Begin();
-        try
-        {
-            for (int i = 0; i < seq.Count; i++)
-            {
-                BlockPos legTo = seq[i].Pos;
-                var leg = pathfinder.FindPath(legFrom, legTo);
-                if (leg == null || leg.Count == 0) return false;
-                AppendLeg(combined, leg);
-                legFrom = legTo;
-            }
-            var finalLeg = pathfinder.FindPath(legFrom, endPos);
-            if (finalLeg == null || finalLeg.Count == 0) return false;
-            AppendLeg(combined, finalLeg);
-        }
-        finally { pathfinder.blockAccessor.Commit(); }
-
-        if (combined.Count == 0) return false;
-        currentPath = combined;
+        List<VillagerPathNode> route = VillagerRecovery.TryWaypointPath(entity, pathfinder, startPos, endPos, FailureCapMs);
+        if (route == null) return false;
+        currentPath = route;
         OnPathAcquired();
         return true;
     }
 
-    // Skip leg start nodes except the first so seams don't duplicate the waypoint cell.
-    private static void AppendLeg(List<VillagerPathNode> combined, List<VillagerPathNode> leg)
+    private bool TryCachedReturnRoute(BlockPos destination)
     {
-        int from = combined.Count == 0 ? 0 : 1;
-        for (int i = from; i < leg.Count; i++) combined.Add(leg[i]);
+        if (!VillagerRecovery.TryCachedReturnRoute(entity, destination, out List<VillagerPathNode> route)) return false;
+        currentPath = route;
+        OnPathAcquired();
+        return true;
     }
 
     public override bool ContinueExecute(float dt)
@@ -287,6 +347,10 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
         CheckIfStuck();
         if (targetReached)
         {
+            // A villager parked at its workstation still occupies the cell, and the search no
+            // longer knows about villagers at all, so the claim is what stops others walking in.
+            VillageTraffic.TryClaim(entity, entity.Pos.AsBlockPos, entity.World.ElapsedMilliseconds);
+
             // Zero walk vector first so no residual movement bleeds in,
             // then apply a clamped separation nudge so villagers don't pile up.
             if (++separationCheckTick >= 15)
@@ -321,7 +385,10 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
             entity.AnimManager.StopAnimation(animMeta.Code);
             entity.AnimManager.StartAnimation(interactAnim);
             targetReached = true;
+            routeFailureStartedAtMs = 0;
+            routeBackoff.Reset();
             targetReachedAtMs = entity.World.ElapsedMilliseconds;
+            consecutiveTrafficAbandons = 0;
             return true;
         }
         return !stuck && currentPath != null;
@@ -329,28 +396,41 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
 
     protected virtual bool InteractionPossible()
     {
-        return targetPos != null && entity.Pos.SquareDistanceTo(targetPos) < 2.25;
+        return targetPos != null && (CanInteractFrom(entity.Pos.XYZ) || InStandCell());
     }
+
+    // Only asked of the default rule; tasks with their own arrival rule override what they need.
+    protected virtual bool CanInteractFrom(Vec3d pos) => targetPos != null && pos.SquareDistanceTo(targetPos) < 2.25;
 
     public override void FinishExecute(bool cancelled)
     {
         base.FinishExecute(cancelled);
+        VillageTraffic.ReleaseAll(entity.EntityId);
         entity.Controls.WalkVector.Set(0.0, 0.0, 0.0);
         entity.Controls.StopAllMovement();
         entity.AnimManager.StopAnimation(animMeta.Code);
         DoorPathHelper.CloseOpenDoorsAlongPath(entity, currentPath);
-        if (targetReached)
+        if (targetReached && !cancelled)
         {
             ApplyInteractionEffect();
             lastExecution = entity.World.ElapsedMilliseconds;
         }
         entity.AnimManager.StopAnimation(interactAnim.Code);
         targetPos = null;
+        standCell = null;
         targetReached = false;
         currentPath = null;
         lastPosition = null;
         timesStuck = 0;
         currentlyOpeningDoor = null;
+        if (routeFailureStartedAtMs != 0) routeBackoff.Fail(entity.World.ElapsedMilliseconds, FailureCapMs);
+    }
+
+    public override void OnEntityDespawn(EntityDespawnData reason)
+    {
+        VillagerRecovery.ForgetRoute(entity.EntityId);
+        VillageTraffic.ReleaseAll(entity.EntityId);
+        base.OnEntityDespawn(reason);
     }
 
     // Virtual no-op default. Override only when there's an actual effect on arrival.
@@ -373,41 +453,20 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
             return;
         }
 
-        // Proactive obstacle check: pause 500ms when the next cell is occupied by another
-        // villager/player, then one repath attempt. If still blocked, abandon the path so
-        // the priority system can switch tasks. Skipped during gathers (villagers cluster).
+        // Traffic control. Skipped during gathers, where villagers are meant to cluster.
         long nowMs = entity.World.ElapsedMilliseconds;
         bool gathering = entity.GetBehavior<EntityBehaviorVillager>()?.Village?.IsGatherActive == true;
-        if (!gathering && RespectCrowdAvoidance && !crowdAvoidanceDisabledForThisPath
-            && IsCellBlockedByOther(currentPath[currentPathIndex].BlockPos))
+        if (!gathering && RespectCrowdAvoidance)
         {
-            if (blockedSinceMs == 0) blockedSinceMs = nowMs;
-            if (nowMs - blockedSinceMs < 500)
+            BlockPos nextCell = currentPath[currentPathIndex].BlockPos;
+            if (!VillageTraffic.TryClaim(entity, nextCell, nowMs))
             {
-                entity.Controls.WalkVector.Set(0.0, 0.0, 0.0);
-                entity.AnimManager.StopAnimation(animMeta.Code);
+                HandleBlockedCell(nextCell, nowMs);
                 return;
             }
-            if (!blockedRepathTried)
-            {
-                blockedRepathTried = true;
-                lastRepathTime = nowMs;
-                AttemptRepath();
-                return;
-            }
-            // Pause expired AND one repath already failed. Fall back to a path that
-            // ignores crowd avoidance, and disable avoidance for the remainder of this
-            // path so we don't immediately re-trigger when other villagers are still there.
-            crowdAvoidanceDisabledForThisPath = true;
             blockedSinceMs = 0;
             blockedRepathTried = false;
-            AttemptRepathIgnoringCrowd();
-            return;
-        }
-        if (!crowdAvoidanceDisabledForThisPath)
-        {
-            blockedSinceMs = 0;
-            blockedRepathTried = false;
+            VillageTraffic.ClaimAhead(entity, currentPath, currentPathIndex, nowMs);
         }
 
         VillagerPathNode villagerPathNode = currentPath[currentPathIndex];
@@ -488,6 +547,10 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
 
     private void CheckIfStuck()
     {
+        // Standing still at the destination is the goal, not a fault. Without this a HoldAtTarget
+        // sentry accumulates timesStuck at its post and gets repathed back out of the hold.
+        if (targetReached) return;
+
         long now = entity.World.ElapsedMilliseconds;
         if (now - stuckCheckTime < 3000) return;
 
@@ -501,6 +564,7 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
             if (moved < stuckThreshold)
             {
                 timesStuck++;
+                RecordRouteFailure();
 
                 // Stuck at a door/gate (another villager closed it mid-traverse) reopens before repath: cheaper and usually enough.
                 TryReopenBlockingGate();
@@ -515,13 +579,19 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
                 }
                 else if (timesStuck >= 6)
                 {
-                    TeleportToRecoveryPosition();
+                    // Teleporting is the last rung. Repathing through the crowd, replaying the
+                    // outbound route and waypoint routing are all cheaper and keep the villager walking.
+                    // Repeatedly solving the same blocked route must also yield to other tasks.
+                    if (!TryCheapStuckRecovery()) TeleportToRecoveryPosition();
+                    else stuck = true;
                     timesStuck = 0;
                 }
             }
             else
             {
                 timesStuck = 0;
+                routeFailureStartedAtMs = 0;
+                routeBackoff.Reset();
             }
         }
         lastPosition = pos.Clone();
@@ -559,34 +629,93 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
         }
     }
 
-    // Exact-cell match aligned with VillagerAStarNew.RefreshOccupiedCells (which uses
-    // AsBlockPos = floor). The earlier 0.7m box flagged 2-4 adjacent cells per entity
-    // while A* only knew about one, so repaths kept producing the same blocked path.
-    private bool IsCellBlockedByOther(BlockPos pos)
+    // Waiting is only ever permitted against a holder that outranks us, which is what keeps the
+    // wait-for graph acyclic. A senior must act instead: one detour, then it drops the task.
+    private void HandleBlockedCell(BlockPos cell, long nowMs)
     {
-        Vec3d center = pos.ToVec3d().Add(0.5, 0.5, 0.5);
-        var near = entity.World.GetEntitiesAround(center, 1.5f, 1.5f, e =>
+        entity.Controls.WalkVector.Set(0.0, 0.0, 0.0);
+        entity.AnimManager.StopAnimation(animMeta.Code);
+
+        if (VillageTraffic.MayWaitOn(entity, cell, nowMs))
         {
-            if (e == entity) return false;
-            if (e is EntityPlayer) return true;
-            return e.HasBehavior<EntityBehaviorVillager>();
-        });
-        if (near == null) return false;
-        for (int i = 0; i < near.Length; i++)
-        {
-            if (near[i].Pos.AsBlockPos.Equals(pos)) return true;
+            if (blockedSinceMs == 0) blockedSinceMs = nowMs;
+            if (nowMs - blockedSinceMs < TrafficWaitLimitMs)
+            {
+                VillageDiagnostics.TrafficWaits++;
+                return;
+            }
+            // Even a permitted wait is bounded, so a bug in the ordering degrades to a stall
+            // rather than a lock.
+            VillageDiagnostics.TrafficWaitsExpired++;
+            AbandonForTraffic();
+            return;
         }
-        return false;
+
+        if (!blockedRepathTried)
+        {
+            blockedRepathTried = true;
+            lastRepathTime = nowMs;
+            VillageDiagnostics.TrafficSeniorDetours++;
+            if (AttemptLocalDetour()) return;
+        }
+        AbandonForTraffic();
     }
 
-    protected void AttemptRepath()
+    // Reselecting the same target two seconds later walks straight back into the same jam, so the
+    // task stands down from this one target for a while instead.
+    private void AbandonForTraffic()
     {
-        if (targetPos == null) return;
+        VillageDiagnostics.TrafficAbandons++;
+        blockedSinceMs = 0;
+        blockedRepathTried = false;
+
+        // One abandon is ordinary congestion. Repeated ones on the same task mean the jam is not
+        // clearing on its own, which is what a hole in the wait ordering would look like.
+        if (++consecutiveTrafficAbandons == 3)
+        {
+            entity.World.Logger.Warning("[VsVillage] Entity " + entity.EntityId + " (" + GetType().Name
+                + ") gave up in traffic 3 times running at " + entity.Pos.AsBlockPos
+                + " - jam is not clearing.");
+        }
+        if (targetPos != null)
+        {
+            trafficCooldownTarget = targetPos.Clone();
+            trafficCooldownUntilMs = entity.World.ElapsedMilliseconds + TrafficTargetCooldownMs;
+        }
+        VillageTraffic.ReleaseAll(entity.EntityId);
+        stuck = true;
+    }
+
+    // Bounded on purpose: this only has to get around the villager in front of us, and a failure
+    // here is answered by abandoning rather than by searching harder.
+    private const int TrafficDetourDepth = 1500;
+
+    private bool AttemptLocalDetour()
+    {
+        if (targetPos == null) return false;
 
         pathfinder.blockAccessor.Begin();
         pathfinder.SetEntityCollisionBox(entity);
         BlockPos startPos = pathfinder.GetStartPos(entity.Pos.XYZ);
-        List<VillagerPathNode> newPath = pathfinder.FindPath(startPos, targetPos.AsBlockPos);
+        List<VillagerPathNode> newPath = pathfinder.FindPath(startPos, RouteEnd(), TrafficDetourDepth);
+        pathfinder.blockAccessor.Commit();
+
+        if (newPath == null || newPath.Count == 0) return false;
+        currentPath = newPath;
+        currentPathIndex = 0;
+        stuck = false;
+        return true;
+    }
+
+    protected bool AttemptRepath()
+    {
+        if (targetPos == null) return false;
+
+        pathfinder.blockAccessor.Begin();
+        pathfinder.SetEntityCollisionBox(entity);
+        BlockPos startPos = pathfinder.GetStartPos(entity.Pos.XYZ);
+        BlockPos routeEnd = RouteEnd();
+        List<VillagerPathNode> newPath = pathfinder.FindPath(startPos, routeEnd, RepathSearchDepth, FailureCapMs);
         pathfinder.blockAccessor.Commit();
         if (newPath != null && newPath.Count > 0)
         {
@@ -594,43 +723,40 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
             currentPathIndex = 0;
             stuck = false;
             repathFailures = 0;
-            return;
+            return true;
         }
 
         // Tier 2, same ladder StartExecute uses. The waypoint graph exists precisely for hops the
         // direct A* budget cannot span; the retry path never used it, so a villager with a distant
         // target reran a doomed exhaustive search every 3s while waypoints sat unused.
-        if (TryWaypointRoute(startPos, targetPos.AsBlockPos))
+        if (TryWaypointRoute(startPos, routeEnd))
         {
             repathFailures = 0;
-            return;
+            return true;
         }
 
-        entity.World.Logger.Warning("[VsVillage] Pathfinder: no alternative path found for entity " + entity.EntityId);
+        VillageDiagnostics.WarnLimited(entity, "repath", "[VsVillage] Pathfinder: no alternative path found for entity " + entity.EntityId);
+        RecordRouteFailure();
 
         // Abandon so the priority system can switch tasks, the same idiom HandlePathTraversal uses.
         if (++repathFailures >= MaxRepathFailures) stuck = true;
+        return false;
     }
 
-    // Fallback used after one avoidance-aware repath fails to clear the blockage.
-    // Tells the A* to skip the occupied-cells set once, so the new path can go
-    // through villager-occupied cells (we'll walk into them physically; engine collision handles the rest).
-    protected void AttemptRepathIgnoringCrowd()
+    // Every walking option, tried before any teleport. Returns true when one produced a path.
+    // No crowd-blind retry rung: the search already ignores villagers entirely.
+    private bool TryCheapStuckRecovery()
     {
-        if (targetPos == null) return;
+        if (targetPos == null) return false;
+
+        BlockPos destination = RouteEnd();
+        if (TryCachedReturnRoute(destination)) return true;
 
         pathfinder.blockAccessor.Begin();
         pathfinder.SetEntityCollisionBox(entity);
         BlockPos startPos = pathfinder.GetStartPos(entity.Pos.XYZ);
-        pathfinder.IgnoreCrowdOnce = true;
-        List<VillagerPathNode> newPath = pathfinder.FindPath(startPos, targetPos.AsBlockPos);
         pathfinder.blockAccessor.Commit();
-        if (newPath != null && newPath.Count > 0)
-        {
-            currentPath = newPath;
-            currentPathIndex = 0;
-            stuck = false;
-        }
+        return TryWaypointRoute(startPos, destination);
     }
 
     // Tier-3 fallback: teleport to mayor station when we can't compute any path
@@ -643,9 +769,15 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
     {
         long now = entity.World.ElapsedMilliseconds;
         if (now - lastRecoveryTeleportMs < RecoveryTeleportCooldownMs) return false;
+        if (routeFailureStartedAtMs == 0 || now - routeFailureStartedAtMs < RecoveryTeleportDelayMs) return false;
 
         Village village = entity.GetBehavior<EntityBehaviorVillager>()?.Village;
         if (village?.Pos == null) return false;
+
+        // A villager holding a route it walked out on is not lost, it can walk back. Without this
+        // any profession that works past the village edge is permanently teleport-eligible,
+        // because being outside the radius is its normal state rather than evidence of trouble.
+        if (VillagerRecovery.HasCachedRoute(entity.EntityId)) return false;
 
         // Only fire when villager is outside the village. Targets unreachable from
         // inside (walled-off bed) don't benefit from a mid-village teleport.
@@ -656,6 +788,7 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
         if (dest == null) return false;
 
         entity.TeleportTo(dest);
+        VillageDiagnostics.RecordTeleport("goto-mayor");
         lastRecoveryTeleportMs = now;
         return true;
     }
@@ -680,28 +813,46 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
 
     private void TeleportToRecoveryPosition()
     {
-        Vec3d dest = null;
+        long now = entity.World.ElapsedMilliseconds;
+        if (now - lastRecoveryTeleportMs < RecoveryTeleportCooldownMs
+            || routeFailureStartedAtMs == 0 || now - routeFailureStartedAtMs < RecoveryTeleportDelayMs)
+        {
+            stuck = true;
+            return;
+        }
 
-        // Try skipping a couple of nodes along the existing path first.
+        Vec3d dest = null;
+        Vec3d myPos = entity.Pos.XYZ;
+
+        // Try skipping a couple of nodes along the existing path first. Two path cells apart can
+        // still cut a corner, so the hop is only taken when the straight line is open.
         if (currentPath != null && currentPathIndex < currentPath.Count)
         {
             int skip = Math.Min(2, currentPath.Count - currentPathIndex - 1);
             if (skip > 0)
             {
-                dest = currentPath[currentPathIndex + skip].BlockPos.ToVec3d().Add(0.5, 0.1, 0.5);
-                currentPathIndex += skip;
+                Vec3d candidate = currentPath[currentPathIndex + skip].BlockPos.ToVec3d().Add(0.5, 0.1, 0.5);
+                if (VillagerRecovery.PathIsClear(entity, myPos, candidate))
+                {
+                    dest = candidate;
+                    currentPathIndex += skip;
+                }
             }
         }
 
         // Fall back to nudging toward the target.
         if (dest == null && targetPos != null)
         {
-            Vec3d myPos = entity.Pos.XYZ;
             Vec3d diff = targetPos.Clone().Sub(myPos);
             // Avoid NaN from normalising a near-zero vector.
             if (diff.LengthSq() < 0.0001) return;
             Vec3d dir = diff.Normalize();
-            dest = myPos.Add(dir.X * 2.0, 0.5, dir.Z * 2.0);
+            // AddCopy, not Add: Vec3d.Add mutates in place and returns this, which would make
+            // candidate and myPos the same object and reduce the check below to a single cell.
+            Vec3d candidate = myPos.AddCopy(dir.X * 2.0, 0.5, dir.Z * 2.0);
+            // The nudge is a straight line and would otherwise pass through walls, which threw
+            // villagers out of enclosed rooms. Only take it when the line is genuinely open.
+            if (VillagerRecovery.PathIsClear(entity, myPos, candidate)) dest = candidate;
         }
 
         if (dest != null)
@@ -710,9 +861,12 @@ public abstract class AiTaskGotoAndInteract : AiTaskBase
             BlockPos bp = dest.AsBlockPos;
             bool floorClear = ba.GetBlock(bp).CollisionBoxes == null || ba.GetBlock(bp).CollisionBoxes.Length == 0;
             bool headClear = ba.GetBlock(bp.UpCopy()).CollisionBoxes == null || ba.GetBlock(bp.UpCopy()).CollisionBoxes.Length == 0;
-            if (floorClear && headClear)
+            bool grounded = ba.GetBlock(bp.DownCopy()).CollisionBoxes != null && ba.GetBlock(bp.DownCopy()).CollisionBoxes.Length != 0;
+            if (floorClear && headClear && grounded)
             {
                 entity.TeleportTo(dest);
+                VillageDiagnostics.RecordTeleport("goto-nudge");
+                lastRecoveryTeleportMs = now;
                 entity.Pos.Motion.Y = 0.1;
             }
             else

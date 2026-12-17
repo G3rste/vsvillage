@@ -19,6 +19,8 @@ public class AiTaskVillagerBuilderMaintenance : AiTaskGotoAndInteract
         hammerDurationMs = (long)(taskConfig["hammerDurationSeconds"].AsFloat(6f) * 1000f);
     }
 
+    public override bool CanEverRun => base.CanEverRun && entity?.Code?.Path?.EndsWith("-builder") == true;
+
     protected override Vec3d GetTargetPos()
     {
         if (entity?.Code?.Path?.EndsWith("-builder") != true) return null;
@@ -31,10 +33,21 @@ public class AiTaskVillagerBuilderMaintenance : AiTaskGotoAndInteract
 
         IBlockAccessor ba = entity.World.BlockAccessor;
         BlockPos centerBp = entity.Pos.XYZ.AsBlockPos;
-        BlockPos tmp = new BlockPos(0);
-        List<BlockPos> candidates = new List<BlockPos>();
-
         int r = (int)maxDistance;
+        long now = entity.World.ElapsedMilliseconds;
+        if (!scan.Fresh(now, centerBp, 12)) ScanAround(ba, centerBp, r, scan.Restart(now, centerBp));
+
+        List<BlockPos> candidates = scan.Spots.FindAll(p => IsMaintainableBlock(ba.GetBlock(p)));
+        if (candidates.Count == 0) return null;
+        BlockPos chosen = candidates[entity.World.Rand.Next(candidates.Count)];
+        return chosen.ToVec3d().Add(0.5, 0.0, 0.5);
+    }
+
+    private readonly ScanCache scan = new ScanCache();
+
+    private static void ScanAround(IBlockAccessor ba, BlockPos centerBp, int r, List<BlockPos> candidates)
+    {
+        BlockPos tmp = new BlockPos(centerBp.dimension);
         for (int dx = -r; dx <= r; dx += 2)
         for (int dy = -3; dy <= 3; dy++)
         for (int dz = -r; dz <= r; dz += 2)
@@ -43,17 +56,9 @@ public class AiTaskVillagerBuilderMaintenance : AiTaskGotoAndInteract
             Block b = ba.GetBlock(tmp);
             if (IsMaintainableBlock(b)) candidates.Add(tmp.Copy());
         }
-
-        if (candidates.Count == 0) return null;
-        BlockPos chosen = candidates[entity.World.Rand.Next(candidates.Count)];
-        return chosen.ToVec3d().Add(0.5, 0.0, 0.5);
     }
 
-    protected override bool InteractionPossible()
-    {
-        if (targetPos == null) return false;
-        return entity.Pos.XYZ.SquareDistanceTo(targetPos) < 4.0;
-    }
+    protected override bool CanInteractFrom(Vec3d pos) => targetPos != null && pos.SquareDistanceTo(targetPos) < 4.0;
 
     public override void StartExecute()
     {

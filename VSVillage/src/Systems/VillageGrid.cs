@@ -56,7 +56,9 @@ public class VillageGrid
 		{
 			if (structureGroup.MatchingStructures.Count == 0)
 			{
-				api.Logger.Error("Could not find any matching structures for group {0}!", structureGroup.Code);
+				// Optional groups an addon never filled (Aged's large herbalist) are not worth an error per village.
+				if (structureGroup.MinStructuresPerVillage > 0) api.Logger.Error("Could not find any matching structures for group {0}!", structureGroup.Code);
+				else api.Logger.VerboseDebug("No structures for optional group {0}.", structureGroup.Code);
 				continue;
 			}
 			int num = rand.NextInt(structureGroup.MaxStructuresPerVillage + 1 - structureGroup.MinStructuresPerVillage) + structureGroup.MinStructuresPerVillage;
@@ -373,6 +375,42 @@ public class VillageGrid
 			grid[num3, num4] = EnumgGridSlot.STREET;
 			connectedStreets.Add(new Vec2i(num3, num4));
 		}
+	}
+
+	// Upper bounds are exclusive. Streets are merged along each row to keep the list short.
+	public List<Cuboidi> OccupiedAreas(BlockPos start)
+	{
+		var areas = new List<Cuboidi>();
+		foreach (StructureWithOrientation house in structures)
+		{
+			Vec2i corner = GridCoordsToMapCoords(house.gridCoords.X, house.gridCoords.Y);
+			int size = getSize(house.structure.Size);
+			int sizeX = size, sizeZ = size;
+			Block[,,] blocks = house.structure.Schematics?[house.orientation]?.blocksByPos;
+			if (blocks != null)
+			{
+				sizeX = Math.Max(sizeX, blocks.GetLength(0));
+				sizeZ = Math.Max(sizeZ, blocks.GetLength(2));
+			}
+			int x = start.X + corner.X, z = start.Z + corner.Y;
+			areas.Add(new Cuboidi(x, 0, z, x + sizeX, 0, z + sizeZ));
+		}
+		for (int j = 0; j < height; j++)
+		{
+			int from = -1;
+			for (int i = 0; i <= width; i++)
+			{
+				bool street = i < width && grid[i, j] == EnumgGridSlot.STREET;
+				if (street && from < 0) from = i;
+				if (street || from < 0) continue;
+				Vec2i first = GridCoordsToMapCoords(from, j);
+				Vec2i last = GridCoordsToMapCoords(i - 1, j);
+				Vec2i lastSize = GridCoordsToMapSize(i - 1, j);
+				areas.Add(new Cuboidi(start.X + first.X, 0, start.Z + first.Y, start.X + last.X + lastSize.X, 0, start.Z + last.Y + lastSize.Y));
+				from = -1;
+			}
+		}
+		return areas;
 	}
 
 	public string debugPrintGrid()

@@ -100,7 +100,7 @@ public class EntityBehaviorTravellingGuard : EntityBehavior
 		string villageId = trader.GetBehavior<EntityBehaviorTravellingTrader>()?.VillageId;
 		if (!string.IsNullOrEmpty(villageId))
 		{
-			Village village = entity.Api.ModLoader.GetModSystem<VillageManager>()?.GetVillage(villageId);
+			Village village = SystemCache<VillageManager>.Get(entity.Api)?.GetVillage(villageId);
 			if (village != null)
 			{
 				double dist = entity.Pos.XYZ.DistanceTo(village.EffectiveCenter());

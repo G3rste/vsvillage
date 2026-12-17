@@ -38,6 +38,8 @@ public class AiTaskVillagerSmithHammer : AiTaskGotoAndInteract
         hammerDurationMs = (long)(taskConfig["hammerDurationSeconds"].AsFloat(30f) * 1000f);
     }
 
+    public override bool CanEverRun => base.CanEverRun && IsSmith();
+
     protected override Vec3d GetTargetPos()
     {
         if (!IsSmith()) return null;
@@ -63,11 +65,11 @@ public class AiTaskVillagerSmithHammer : AiTaskGotoAndInteract
         return anvilStandPos;
     }
 
-    protected override bool InteractionPossible()
+    protected override bool CanInteractFrom(Vec3d pos)
     {
         if (targetPos == null) return false;
-        double dx = entity.Pos.X - targetPos.X;
-        double dz = entity.Pos.Z - targetPos.Z;
+        double dx = pos.X - targetPos.X;
+        double dz = pos.Z - targetPos.Z;
         // 4.0 = 2 blocks horizontal. Prior 49.0 (7 blocks) hammered from across the room.
         return dx * dx + dz * dz < 4.0;
     }
@@ -147,8 +149,6 @@ public class AiTaskVillagerSmithHammer : AiTaskGotoAndInteract
     // Anvil discovery
 
     // Finds an anvil block within ±2 horizontal / ±1 vertical of the workstation.
-    // Matches any block whose code path contains "anvil" (covers vanilla metal
-    // variants: anvil-copper, anvil-bronze, anvil-iron, anvil-meteoriciron, etc.).
     private BlockPos FindAnvil(BlockPos ws)
     {
         IBlockAccessor ba = entity.World.BlockAccessor;
@@ -161,7 +161,7 @@ public class AiTaskVillagerSmithHammer : AiTaskGotoAndInteract
                 {
                     tmp.Set(ws.X + dx, ws.Y + dy, ws.Z + dz);
                     Block b = ba.GetBlock(tmp);
-                    if (b?.Code?.Path?.Contains("anvil") == true) return tmp.Copy();
+                    if (VillagerHireRequirementChecker.IsAnvil(b)) return tmp.Copy();
                 }
             }
         }

@@ -1,6 +1,9 @@
 {
 	"code": "villager",
-	"class": "EntityVillager",
+	"classByType": {
+		"*-stonemason": "EntityVillagerStonemason",
+		"*": "EntityVillager"
+	},
 	"canClimb": true,
 	"eyeHeight": 1.4,
 	"hitboxSize": { "x": 0.5, "y": 1.75 },
@@ -13,7 +16,8 @@
 			"*-baker": "vsvillage:config/tradelists/villager-baker",
 			"*-builder": "vsvillage:config/tradelists/villager-builder",
 			"*-angler": "vsvillage:config/tradelists/villager-angler",
-			"*-woodworker": "vsvillage:config/tradelists/villager-woodworker"
+			"*-woodworker": "vsvillage:config/tradelists/villager-woodworker",
+			"*-stonemason": "vsvillage:config/tradelists/villager-stonemason"
         },
 		"voiceSoundsByType": {
 			"*-male-*":
@@ -98,7 +102,8 @@
 				"*-baker": [{"Code": "nothing"}, {"Code": "arm-peasant-bracer"}],
 				"*-builder": [{"Code": "arm-copper-armlet"}, {"Code": "arm-peasant-bracer"}],
 				"*-angler": [{"Code": "nothing"}, {"Code": "arm-peasant-bracer"}],
-				"*-woodworker": [{"Code": "nothing"}, {"Code": "arm-copper-armlet"}]
+				"*-woodworker": [{"Code": "nothing"}, {"Code": "arm-copper-armlet"}],
+				"*-stonemason": [{"Code": "nothing"}, {"Code": "arm-peasant-bracer"}]
 			},
 			"faceByType":
 			{
@@ -113,7 +118,8 @@
 				"*-baker": [],
 				"*-builder": [],
 				"*-angler": [],
-				"*-woodworker": []
+				"*-woodworker": [],
+				"*-stonemason": [{"Code": "nothing"}, {"Code": "face-miner"}]
 			},
 			"footByType":
 			{
@@ -128,7 +134,8 @@
 				"*-baker": [{"Code": "foot-innkeeper"}],
 				"*-builder": [{"Code": "foot-peasant1"}, {"Code": "foot-peasant2"}],
 				"*-angler": [{"Code": "foot-hunter"}, {"Code": "foot-peasant1"}],
-				"*-woodworker": [{"Code": "foot-peasant1"}, {"Code": "foot-peasant2"}]
+				"*-woodworker": [{"Code": "foot-peasant1"}, {"Code": "foot-peasant2"}],
+				"*-stonemason": [{"Code": "foot-miner"}, {"Code": "foot-blacksmith"}]
 			},
 			"handByType":
 			{
@@ -143,7 +150,8 @@
 				"*-baker": [],
 				"*-builder": [{"Code": "hand-blacksmith"}],
 				"*-angler": [{"Code": "nothing"}, {"Code": "hand-peasant1"}],
-				"*-woodworker": [{"Code": "hand-blacksmith"}]
+				"*-woodworker": [{"Code": "hand-blacksmith"}],
+				"*-stonemason": [{"Code": "hand-miner"}, {"Code": "hand-miner-clean"}]
 			},
 			"headByType":
 			{
@@ -158,7 +166,8 @@
 				"*-baker": [{"Code": "nothing"}, {"Code": "head-innkeeper"}, {"Code": "peasantwhite"}],
 				"*-builder": [{"Code": "nothing"}, {"Code": "head-peasant1"}, {"Code": "head-peasant2"}],
 				"*-angler": [{"Code": "nothing"}, {"Code": "head-straw"}, {"Code": "head-hunter"}],
-				"*-woodworker": [{"Code": "nothing"}, {"Code": "head-peasant1"}, {"Code": "head-peasant2"}]
+				"*-woodworker": [{"Code": "nothing"}, {"Code": "head-peasant1"}, {"Code": "head-peasant2"}],
+				"*-stonemason": [{"Code": "nothing"}, {"Code": "head-peasant1"}, {"Code": "head-peasant2"}]
 			},
 			"lowerbodyByType":
 			{
@@ -176,7 +185,8 @@
 				"*-male-builder": [{"Code": "lowerbody-pants-peasant1"}, {"Code": "lowerbody-pants-peasant2"}],
 				"*-female-builder": [{"Code": "lowerbody-pants-peasant1"}, {"Code": "lowerbody-pants-peasant2"}],
 				"*-angler": [{"Code": "lowerbody-pants-hunter"}, {"Code": "lowerbody-pants-peasant1"}],
-				"*-woodworker": [{"Code": "lowerbody-pants-peasant2"}, {"Code": "lowerbody-pants-peasant3"}]
+				"*-woodworker": [{"Code": "lowerbody-pants-peasant2"}, {"Code": "lowerbody-pants-peasant3"}],
+				"*-stonemason": [{"Code": "lowerbody-pants-miner-clean"}, {"Code": "lowerbody-pants-blacksmith"}]
 			},
 			"neckByType":
 			{
@@ -191,7 +201,8 @@
 				"*-baker": [],
 				"*-builder": [],
 				"*-angler": [],
-				"*-woodworker": []
+				"*-woodworker": [],
+				"*-stonemason": []
 			},
 			"shoulderByType":
 			{
@@ -206,7 +217,8 @@
 				"*-baker": [{"Code": "shoulder-{sex}-innkeeper-apron-innkeeper"}],
 				"*-builder": [{"Code": "shoulder-{sex}-blacksmith-apron-blacksmith"}],
 				"*-angler": [{"Code": "shoulder-{sex}-shortsleeve-peasant1"}, {"Code": "shoulder-{sex}-longsleeve-hunter"}],
-				"*-woodworker": [{"Code": "shoulder-{sex}-blacksmith-apron-blacksmith"}]
+				"*-woodworker": [{"Code": "shoulder-{sex}-blacksmith-apron-blacksmith"}],
+				"*-stonemason": [{"Code": "shoulder-{sex}-blacksmith-apron-blacksmith"}]
 			},
 			"upperbodyByType":
 			{
@@ -221,7 +233,8 @@
 				"*-baker": [{"Code": "upperbody-{sex}-longsleeve-beekeeper"}],
 				"*-builder": [{"Code": "upperbody-{sex}-shortsleeve-peasant1"}, {"Code": "upperbody-{sex}-shortsleeve-peasant3"}],
 				"*-angler": [{"Code": "upperbody-{sex}-shortsleeve-hunter"}, {"Code": "upperbody-{sex}-shortsleeve-peasant2"}],
-				"*-woodworker": [{"Code": "upperbody-{sex}-shortsleeve-peasant2"}, {"Code": "upperbody-{sex}-shortsleeve-peasant4"}]
+				"*-woodworker": [{"Code": "upperbody-{sex}-shortsleeve-peasant2"}, {"Code": "upperbody-{sex}-shortsleeve-peasant4"}],
+				"*-stonemason": [{"Code": "upperbody-{sex}-shortsleeve-miner-clean"}, {"Code": "upperbody-{sex}-shortsleeve-peasant3"}]
 			},
 			"upperbodyoverByType":
 			{
@@ -236,7 +249,8 @@
 				"*-baker": [{"Code": "nothing"}],
 				"*-builder": [{"Code": "nothing"}],
 				"*-angler": [{"Code": "nothing"}],
-				"*-woodworker": [{"Code": "nothing"}]
+				"*-woodworker": [{"Code": "nothing"}],
+				"*-stonemason": [{"Code": "nothing"}]
 			},
 			"waistByType":
 			{
@@ -250,11 +264,12 @@
 				"*-trader": [{"Code": "waist-innkeeper"}],
 				"*-baker": [{"Code": "waist-innkeeper"}],
 				"*-angler": [{"Code": "waist-hunter"}, {"Code": "waist-peasant1"}],
-				"*-woodworker": [{"Code": "waist-peasant2"}]
+				"*-woodworker": [{"Code": "waist-peasant2"}],
+				"*-stonemason": [{"Code": "waist-miner-accessories"}, {"Code": "waist-miner"}]
 			}
 		}
 	},
-	"variantGroups": [{"code": "sex", "states": ["male", "female"]}, {"code": "profession", "states": ["soldier", "smith", "farmer", "shepherd", "herbalist", "mayor", "archer", "trader", "baker", "builder", "angler", "woodworker"]}],
+	"variantGroups": [{"code": "sex", "states": ["male", "female"]}, {"code": "profession", "states": ["soldier", "smith", "farmer", "shepherd", "herbalist", "mayor", "archer", "trader", "baker", "builder", "angler", "woodworker", "stonemason"]}],
 	"client": {
 		"renderer": "Shape",
 		"shape": { "base": "vsvillage:entity/humanoid/villager-{sex}" },
@@ -281,6 +296,7 @@
 					"*-builder": "vsvillage:config/dialogue/trader",
 					"*-angler": "vsvillage:config/dialogue/trader",
 					"*-woodworker": "vsvillage:config/dialogue/trader",
+					"*-stonemason": "vsvillage:config/dialogue/stonemason",
 					"*": "vsvillage:config/dialogue/other"
 				}
             }
@@ -346,6 +362,17 @@
 			{
 				"animation": "balanced-hoe-till",
 				"blendMode": "average"
+			},
+			{
+				"code": "tinkering-table",
+				"animation": "balanced-tinkering-table",
+				"blendMode": "Add",
+				"animationSounds": [
+					{ "frame": 50, "location": "game:player/knap*", "pitch": { "avg": 1.0, "var": 0.2 } },
+					{ "frame": 115, "location": "game:player/knap*", "pitch": { "avg": 1.0, "var": 0.2 } },
+					{ "frame": 180, "location": "game:player/knap*", "pitch": { "avg": 1.0, "var": 0.2 } },
+					{ "frame": 235, "location": "game:player/knap*", "pitch": { "avg": 1.0, "var": 0.2 } }
+				]
 			},
 			{
 				"code": "kneellaundry",
@@ -1780,6 +1807,25 @@
 				}
 			]
 		},
+		// === STONEMASON ===
+		{
+			"code": "villagerstonemasonwork",
+			"priority": 6.0,
+			"movespeed": 0.012,
+			"animation": "walk",
+			"animationSpeed": 1,
+			"maxdistance": 30,
+			"workDurationSeconds": 30,
+			"workAnimation": "tinkering-table",
+			"mincooldown": 2000,
+			"maxcooldown": 5000,
+			"duringDayTimeFrames": [
+				{
+					"fromHour": 8,
+					"toHour": 17
+				}
+			]
+		},
 		// === BUILDER ===
 		{
 			"code": "villagerbuild",
@@ -1939,14 +1985,14 @@
 		},
 		{
 			"code": "villagercheckflowers",
-			"priority": 3.8,
+			"priority": 5.2,
 			"movespeed": 0.012,
 			"animation": "walk",
 			"animationSpeed": 1,
 			"minduration": 3000,
 			"maxduration": 6000,
-			"mincooldown": 5000,
-			"maxcooldown": 10000,
+			"mincooldown": 30000,
+			"maxcooldown": 60000,
 			"maxdistance": 40,
 			"minDistance": 15,
 			"duringDayTimeFrames": [
@@ -2303,6 +2349,7 @@
 					"*-builder": "vsvillage:config/dialogue/trader",
 					"*-angler": "vsvillage:config/dialogue/trader",
 					"*-woodworker": "vsvillage:config/dialogue/trader",
+					"*-stonemason": "vsvillage:config/dialogue/stonemason",
 					"*": "vsvillage:config/dialogue/other"
 				}
             }

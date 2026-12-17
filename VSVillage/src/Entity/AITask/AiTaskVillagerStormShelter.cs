@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using Vintagestory.API.Common;
@@ -13,6 +13,8 @@ public class AiTaskVillagerStormShelter : AiTaskBase
 	private const float RunSpeed = 0.014f;
 
 	private const string ShelterAnimation = "idlelook";
+	private const int DirectSearchDepth = 6000;
+	private const int LongRouteThresholdSq = 24 * 24;
 
 	private VillagerAStarNew pathfinder;
 
@@ -32,10 +34,14 @@ public class AiTaskVillagerStormShelter : AiTaskBase
 
 	private int timesStuck;
 
+	private readonly RouteBackoff routeBackoff = new RouteBackoff();
+
+	private long stormSeenAtMs = -1;
+
 	public AiTaskVillagerStormShelter(EntityAgent entity, JsonObject taskConfig, JsonObject aiConfig)
 		: base(entity, taskConfig, aiConfig)
 	{
-		pathfinder = new VillagerAStarNew(entity.World.GetCachingBlockAccessor(synchronize: false, relight: false), entity.World, entity);
+		pathfinder = VillagerAStarNew.For(entity);
 	}
 
 	public override bool ShouldExecute()
@@ -43,13 +49,19 @@ public class AiTaskVillagerStormShelter : AiTaskBase
 
 		if (!IsTemporalStormActive())
 		{
+			stormSeenAtMs = -1;
 			return false;
 		}
 		if (reachedShelter)
 		{
 			return true;
 		}
-		return cooldownUntilMs <= entity.World.ElapsedMilliseconds;
+		long now = entity.World.ElapsedMilliseconds;
+		if (stormSeenAtMs < 0) stormSeenAtMs = now;
+		// Spread over five seconds so a whole village does not search in the same tick.
+		if (now - stormSeenAtMs < VillagerRecovery.StaggerMs(entity)) return false;
+		if (routeBackoff.Waiting(now, entity.Pos.AsBlockPos, null, RouteBackoff.UrgentCapMs)) return false;
+		return cooldownUntilMs <= now;
 	}
 
 	public override void StartExecute()
@@ -76,16 +88,30 @@ public class AiTaskVillagerStormShelter : AiTaskBase
 			pathfinder.blockAccessor.Begin();
 			pathfinder.SetEntityCollisionBox(entity);
 			BlockPos start = pathfinder.GetStartPos(entity.Pos.XYZ);
-			currentPath = pathfinder.FindPath(start, targetPos.AsBlockPos, 10000);
 			pathfinder.blockAccessor.Commit();
+			BlockPos destination = targetPos.AsBlockPos;
+			int dx = start.X - destination.X;
+			int dz = start.Z - destination.Z;
+			bool waypointTried = dx * dx + dz * dz >= LongRouteThresholdSq;
+			if (waypointTried)
+				currentPath = VillagerRecovery.TryWaypointPath(entity, pathfinder, start, destination, RouteBackoff.UrgentCapMs);
 			if (currentPath == null || currentPath.Count == 0)
 			{
-				// Tier-3 fallback: storm exposure kills villagers. Teleport directly to
-				// the shelter spot or the mayor station rather than letting them stand
-				// in the open until something else picks them up.
+				pathfinder.blockAccessor.Begin();
+				pathfinder.SetEntityCollisionBox(entity);
+				currentPath = pathfinder.FindPath(start, destination, DirectSearchDepth, RouteBackoff.UrgentCapMs);
+				pathfinder.blockAccessor.Commit();
+			}
+			if ((currentPath == null || currentPath.Count == 0) && !waypointTried)
+				currentPath = VillagerRecovery.TryWaypointPath(entity, pathfinder, start, destination, RouteBackoff.UrgentCapMs);
+			if (currentPath == null || currentPath.Count == 0)
+			{
+				// Last rung, and only after the waypoint graph has also failed: storm exposure
+				// kills villagers, so we don't leave them standing in the open.
 				if (IsPositionSafe(targetPos))
 				{
 					entity.TeleportTo(targetPos);
+					VillageDiagnostics.RecordTeleport("storm-shelter");
 					ArriveAtShelter();
 					return;
 				}
@@ -93,13 +119,16 @@ public class AiTaskVillagerStormShelter : AiTaskBase
 				if (mayorStand != null && IsPositionSafe(mayorStand))
 				{
 					entity.TeleportTo(mayorStand);
+					VillageDiagnostics.RecordTeleport("storm-mayor");
 					targetPos = mayorStand;
 					ArriveAtShelter();
 					return;
 				}
 				stuck = true;
+				routeBackoff.Fail(entity.World.ElapsedMilliseconds, RouteBackoff.UrgentCapMs);
 				return;
 			}
+			routeBackoff.Reset();
 			currentPathIndex = 0;
 			lastPosition = entity.Pos.XYZ.Clone();
 			stuckCheckTime = entity.World.ElapsedMilliseconds;
@@ -159,7 +188,7 @@ public class AiTaskVillagerStormShelter : AiTaskBase
 	{
 		// Admin drill flag overrides the real stability system for testing.
 		if (VillageManager.StormDrillActive) return true;
-		SystemTemporalStability tempSys = entity.World.Api.ModLoader.GetModSystem<SystemTemporalStability>();
+		SystemTemporalStability tempSys = SystemCache<SystemTemporalStability>.Get(entity.World.Api);
 		return tempSys != null && tempSys.StormData?.nowStormActive == true;
 	}
 
@@ -179,7 +208,7 @@ public class AiTaskVillagerStormShelter : AiTaskBase
 			.First();
 
 		// Get the room the workstation is in so we never place villagers outside.
-		RoomRegistry roomReg = entity.Api.ModLoader.GetModSystem<RoomRegistry>();
+		RoomRegistry roomReg = SystemCache<RoomRegistry>.Get(entity.Api);
 		Room room = null;
 		try { room = roomReg?.GetRoomForPosition(nearest.Pos); } catch { }
 

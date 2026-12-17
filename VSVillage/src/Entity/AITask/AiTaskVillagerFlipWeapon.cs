@@ -8,12 +8,14 @@ namespace VsVillage;
 // priority system.  ShouldExecute always returns false so it never actually
 // runs its own tick - the weapon flip is driven externally by
 // AiTaskVillagerMeleeAttack hooking into this task's priority slot.
-public class AiTaskVillagerFlipWeapon : AiTaskIdle
+public class AiTaskVillagerFlipWeapon : AiTaskIdle, IVillagerTask
 {
 	public AiTaskVillagerFlipWeapon(EntityAgent entity, JsonObject taskConfig, JsonObject aiConfig)
 		: base(entity, taskConfig, aiConfig)
 	{
 	}
+
+	public bool CanEverRun => false;
 
 	public override bool ShouldExecute() => false;
 }

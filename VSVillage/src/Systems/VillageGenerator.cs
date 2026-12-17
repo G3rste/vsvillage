@@ -43,6 +43,7 @@ public class VillageGenerator : ModStdWorldGen
 		rand = new LCGRandom(sapi.World.Seed);
 		api.Event.InitWorldGenerator(initWorldGen, "standard");
 		api.Event.ChunkColumnGeneration(handler, EnumWorldGenPass.TerrainFeatures, "standard");
+		api.ModLoader.GetModSystem<GenVegetationAndPatches>()?.RegisterPatchModifier(new VillageTreeBlocker(api));
 		api.Event.GetWorldgenBlockAccessor(delegate(IChunkProviderThread chunkProvider)
 		{
 			worldgenBlockAccessor = chunkProvider.GetBlockAccessor(updateHeightmap: false);
@@ -53,6 +54,8 @@ public class VillageGenerator : ModStdWorldGen
 			if (Config != null)
 			{
 				api.Logger.Debug("[VsVillage] Mod Config successfully loaded.");
+				if (!VillageConfig.TryReadMode(Config.ExistingVillages, out _))
+					api.Logger.Warning("[VsVillage] villageconfig.json: ExistingVillages is '{0}'. Use disabled, addbeds or removevillagers. Treated as disabled.", Config.ExistingVillages);
 				return;
 			}
 			api.Logger.Debug("[VsVillage] No Mod Config specified. Falling back to default settings");
@@ -100,15 +103,18 @@ public class VillageGenerator : ModStdWorldGen
 			Pos = middle,
 			// Addons supply names as lang keys (vsvillagetowers:Danebury). GetUnformatted returns
 			// the input untouched when it is not a key, so plain names still pass through.
-			Name = Lang.GetUnformatted(VillageNames[villageType.Names][rand.NextInt(villageType.Names.Length)]),
+			Name = Lang.GetUnformatted(VillageNames[villageType.Names][rand.NextInt(VillageNames[villageType.Names].Count)]),
 			Api = sapi,
 			Gatherplaces = new HashSet<BlockPos>(),
 			Workstations = new Dictionary<BlockPos, VillagerWorkstation>(),
 			Beds = new Dictionary<BlockPos, VillagerBed>(),
 			VillagerSaveData = new Dictionary<long, VillagerData>(),
-			Radius = VillageGrid.GridDistToMapDist(villageGrid.width)
+			Radius = VillageGrid.GridDistToMapDist(villageGrid.width),
+			TypeCode = villageType.Code
 		};
 		sapi.ModLoader.GetModSystem<VillageManager>().Villages.TryAdd(village.Id, village);
+		if (Config.ClearTreesFromVillages)
+			VillageClearing.ClearVegetation(villageGrid.OccupiedAreas(start), sapi.World.BlockAccessor, TreeMargin, 0);
 		villageGrid.GenerateHouses(start, sapi.World.BlockAccessor, sapi.World);
 		villageGrid.GenerateStreets(start, sapi.World.BlockAccessor, sapi.World);
 		return TextCommandResult.Success();
@@ -168,7 +174,10 @@ public class VillageGenerator : ModStdWorldGen
 		{
 			for (int j = 0; j < grid.height - 1; j++)
 			{
-				int num3 = blockAccessor.GetTerrainMapheightAt(start);
+				// Each cell's own unevenness. Starting from the corner height made far cells of large
+				// villages count their whole distance uphill, so 3x3 villages failed on gentle slopes.
+				Vec2i first = grid.GridCoordsToMapCoords(i, j);
+				int num3 = blockAccessor.GetTerrainMapheightAt(start.AddCopy(first.X, 0, first.Y));
 				int num4 = num3;
 				for (int k = 0; k < 2; k++)
 				{
@@ -201,6 +210,9 @@ public class VillageGenerator : ModStdWorldGen
 	private const int MaxPendingRetries = 30;
 
 	private readonly object villageGenLock = new object();
+
+	// Wide enough to keep most crowns off a roof, small enough to leave forest between the houses.
+	private const int TreeMargin = 4;
 
 	private enum PlaceResult { Success, Rejected, CornersNotLoaded }
 
@@ -332,13 +344,16 @@ public class VillageGenerator : ModStdWorldGen
 		if (maxH - minH > villageType.MaxHeightRange) return PlaceResult.Rejected;
 
 		villageGrid.Init(villageType, rand, sapi);
-		mapRegion.GeneratedStructures.Add(new GeneratedStructure
+		mapRegion.AddGeneratedStructure(new GeneratedStructure
 		{
 			Code = villageGrid.VillageType.Code,
 			Group = "village",
 			Location = new Cuboidi(blockPos, end)
 		});
 		villageGrid.connectStreets();
+		List<Cuboidi> occupied = Config.ClearTreesFromVillages ? villageGrid.OccupiedAreas(blockPos) : null;
+		if (occupied != null)
+			mapRegion.AddGeneratedStructures(VillageClearing.SuppressionBoxes(occupied, villageType.Code, minH - 2, maxH + 30, TreeMargin));
 		BlockPos middle = villageGrid.getMiddle(blockPos);
 		middle.Y = worldgenBlockAccessor.GetTerrainMapheightAt(middle);
 		Village village = new Village
@@ -346,7 +361,7 @@ public class VillageGenerator : ModStdWorldGen
 			Pos = middle,
 			// Addons supply names as lang keys (vsvillagetowers:Danebury). GetUnformatted returns
 			// the input untouched when it is not a key, so plain names still pass through.
-			Name = Lang.GetUnformatted(VillageNames[villageType.Names][rand.NextInt(villageType.Names.Length)]),
+			Name = Lang.GetUnformatted(VillageNames[villageType.Names][rand.NextInt(VillageNames[villageType.Names].Count)]),
 			Api = sapi,
 			Gatherplaces = new HashSet<BlockPos>(),
 			Workstations = new Dictionary<BlockPos, VillagerWorkstation>(),
@@ -354,13 +369,16 @@ public class VillageGenerator : ModStdWorldGen
 			VillagerSaveData = new Dictionary<long, VillagerData>(),
 			Radius = VillageGrid.GridDistToMapDist(villageGrid.width),
 			ClaimStart = blockPos.Copy(),
-			ClaimEnd = end.Copy()
+			ClaimEnd = end.Copy(),
+			TypeCode = villageType.Code,
+			MakesRoom = true
 		};
 		VillageManager villageManager = sapi.ModLoader.GetModSystem<VillageManager>();
 		villageManager.Villages.TryAdd(village.Id, village);
 		// Claim registration mutates the server's shared claim list and broadcasts it; this runs
 		// on a worldgen thread, so hand it to the main thread.
 		sapi.Event.EnqueueMainThreadTask(() => villageManager.RegisterVillageClaim(sapi, village), "vsvillage-claim");
+		if (occupied != null) VillageClearing.ClearVegetation(occupied, worldgenBlockAccessor, TreeMargin, blockPos.dimension);
 		villageGrid.GenerateHouses(blockPos, worldgenBlockAccessor, sapi.World);
 		villageGrid.GenerateStreets(blockPos, worldgenBlockAccessor, sapi.World);
 

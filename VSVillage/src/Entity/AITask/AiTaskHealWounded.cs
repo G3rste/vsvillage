@@ -15,6 +15,8 @@ public class AiTaskHealWounded : AiTaskGotoAndInteract
 	{
 	}
 
+	public override bool CanEverRun => base.CanEverRun && IsHerbalist();
+
 	protected override Vec3d GetTargetPos()
 	{
 		if (!IsHerbalist()) return null;

@@ -1,0 +1,25 @@
+[
+    {
+        "ingredientPattern": "_R_,PPP,S_S",
+        "ingredients": {
+            "R": {
+                "type": "block",
+                "code": "game:rock-*"
+            },
+            "P": {
+                "type": "item",
+                "code": "game:plank-*"
+            },
+            "S": {
+                "type": "item",
+                "code": "game:stick"
+            }
+        },
+        "width": 3,
+        "height": 3,
+        "output": {
+            "type": "block",
+            "code": "masonbench-empty-east"
+        }
+    }
+]

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Vintagestory.API.Common;
 using Vintagestory.API.MathTools;
@@ -22,16 +22,9 @@ public class VillagerAStarNew
 	// Cached at construction so the per-door lock check skips the ModLoader.GetModSystem lookup.
 	private ModSystemBlockReinforcement reinforcement;
 
-	// Pathfinding entity, used to self-exclude from the villager/player occupancy scan. Null = no avoidance.
+	// The entity this pathfinder belongs to. Villager positions no longer affect the search at all;
+	// crowding is resolved while walking by VillageTraffic, so a search cannot fail on a bystander.
 	public Vintagestory.API.Common.Entities.Entity owner;
-
-	// Set of nearby villager + player foot positions, populated at the start of each FindPath when owner is set.
-	// These cells are treated as impassable (same shape as locked doors) so the villager routes around them.
-	private HashSet<BlockPos> occupiedCells;
-
-	// One-shot flag: when set, the next FindPath skips crowd avoidance entirely. The flag clears
-	// itself after that call. Used by AiTaskGotoAndInteract as the "walk through villagers" fallback.
-	public bool IgnoreCrowdOnce;
 
 	public const float stepHeight = 1.2f;
 
@@ -44,6 +37,10 @@ public class VillagerAStarNew
 
 	// Extra A* cost per node at head-level liquid. Stacks with foot-level so fully-submerged swimming costs ~2x wading.
 	public const float SubmergedPathPenalty = 100f;
+
+	// Doors were free, so cutting through a player's house was simply the shorter line. Finite, so a
+	// villager whose actual destination is indoors still goes in.
+	public const float DoorPathPenalty = 60f;
 
 	protected CollisionTester collTester;
 
@@ -67,12 +64,19 @@ public class VillagerAStarNew
 	// FindPath invocation which could produce correlated seeds when called in the same ms.
 	private readonly Random _rng = new Random();
 
+	// One per villager, shared by all its tasks: searches never overlap, and each task used to hold
+	// its own block accessor for life.
+	private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<EntityAgent, VillagerAStarNew> shared = new();
+
+	public static VillagerAStarNew For(EntityAgent entity) => shared.GetValue(entity,
+		e => new VillagerAStarNew(e.World.GetCachingBlockAccessor(synchronize: false, relight: false), e.World, e));
+
 	public VillagerAStarNew(ICachingBlockAccessor blockAccessor, IWorldAccessor world, Vintagestory.API.Common.Entities.Entity owner = null)
 	{
 		this.blockAccessor = blockAccessor;
 		this.world = world;
 		this.owner = owner;
-		reinforcement = world?.Api?.ModLoader?.GetModSystem<ModSystemBlockReinforcement>();
+		reinforcement = SystemCache<ModSystemBlockReinforcement>.Get(world?.Api);
 		collTester = new CollisionTester();
 		traversableCodes = new List<string> { "door", "gate", "ladder", "multiblock" };
 		doorCodes = new List<string> { "door", "gate", "multiblock" };
@@ -84,12 +88,16 @@ public class VillagerAStarNew
 		tmpCornerB = new BlockPos(0);
 	}
 
-	public List<VillagerPathNode> FindPath(BlockPos start, BlockPos end, int searchDepth = 12000)
+	public List<VillagerPathNode> FindPath(BlockPos start, BlockPos end, int searchDepth = 12000, int failureCapMs = RouteBackoff.DefaultCapMs)
 	{
 		if (start == null || end == null) return null;
 
-		// Refresh nearby villager positions for soft crowd-avoidance. Bounded radius around start.
-		RefreshOccupiedCells(start);
+		bool remember = owner != null && world != null;
+		if (remember && RouteMemory.ShouldSkip(owner.EntityId, start, end, searchDepth, world.ElapsedMilliseconds, failureCapMs))
+		{
+			VillageDiagnostics.SearchesSkipped++;
+			return null;
+		}
 
 		// Probe near block centre so narrow collision (fences, posts) is reliably detected, no diagonal slip-through.
 		centerOffsetX = 0.45 + _rng.NextDouble() * 0.10;
@@ -113,7 +121,11 @@ public class VillagerAStarNew
 			closedSet.Add(current);
 
 			if (current.BlockPos.Equals(end))
+			{
+				VillageDiagnostics.RecordSearch(iterations, found: true);
+				if (remember) RouteMemory.RecordSuccess(owner.EntityId, start, end);
 				return current.RetracePath();
+			}
 
 			foreach (Cardinal cardinal in Cardinal.ALL)
 			{
@@ -122,6 +134,8 @@ public class VillagerAStarNew
 
 				float extraCost = 0f;
 				if (!traversable(neighbour, end, cardinal, ref extraCost)) continue;
+				// traversable() steps the node up or down, so the first check was against the wrong cell.
+				if (closedSet.Contains(neighbour)) continue;
 
 				neighbour.SetGCostFromParent(current, extraCost);
 				neighbour.Init(end, isDoor(blockAccessor.GetBlock(neighbour.BlockPos)));
@@ -142,32 +156,10 @@ public class VillagerAStarNew
 				}
 			}
 		}
+		VillageDiagnostics.RecordSearch(iterations, found: false);
+		VillageDiagnostics.RecordFailedTrip(owner, end, iterations);
+		if (remember) RouteMemory.RecordFailure(owner.EntityId, start, end, searchDepth, openSet.Count == 0, world.ElapsedMilliseconds);
 		return null;
-	}
-
-	// Builds the occupiedCells set from nearby villager-bearing entities AND players so
-	// traversable() can mark those cells impassable. Skipped when owner is null (no avoidance)
-	// or during village gather events (villagers need to cluster at the gather point).
-	private void RefreshOccupiedCells(BlockPos start)
-	{
-		if (IgnoreCrowdOnce) { IgnoreCrowdOnce = false; occupiedCells = null; return; }
-		if (owner == null || world == null) { occupiedCells = null; return; }
-		if (owner.GetBehavior<EntityBehaviorVillager>()?.Village?.IsGatherActive == true)
-		{
-			occupiedCells = null;
-			return;
-		}
-		if (occupiedCells == null) occupiedCells = new HashSet<BlockPos>();
-		else occupiedCells.Clear();
-		Vec3d center = start.ToVec3d();
-		Vintagestory.API.Common.Entities.Entity[] nearby = world.GetEntitiesAround(center, 50f, 10f,
-			e => e != owner
-				&& (e is EntityPlayer || e.HasBehavior<EntityBehaviorVillager>()));
-		if (nearby == null) return;
-		for (int i = 0; i < nearby.Length; i++)
-		{
-			occupiedCells.Add(nearby[i].Pos.AsBlockPos.Copy());
-		}
 	}
 
 	private bool isDoor(Block block)
@@ -290,9 +282,7 @@ public class VillagerAStarNew
 			// Locked doors/gates are impassable; villagers route around player padlocks.
 			// reinforcement?. handles "no reinforcement mod loaded"; GetReinforcment?. handles "no entry for this pos".
 			if (forceTraversable && isDoor(nodeBlock) && reinforcement?.GetReinforcment(node.BlockPos)?.Locked == true) return false;
-
-			// Villager- or player-occupied cells are impassable so paths route around them.
-			if (occupiedCells != null && occupiedCells.Contains(node.BlockPos)) return false;
+			if (forceTraversable && isDoor(nodeBlock)) extraCost += DoorPathPenalty;
 
 			if (forceTraversable || !collTester.IsColliding(blockAccessor, entityCollBox, tmpVec, alsoCheckTouch: false))
 			{
@@ -424,6 +414,92 @@ public class VillagerAStarNew
 			}
 		}
 		return result;
+	}
+
+	// Same rules the search itself uses for a cell it walks over: room for the body and ground below.
+	public bool CanStandAt(int x, int y, int z, int dim)
+	{
+		tmpPos.Set(x, y, z);
+		tmpPos.dimension = dim;
+		if (IsNarrowBarrier(tmpPos)) return false;
+		Block feet = blockAccessor.GetBlock(tmpPos);
+		bool passable = feet?.Code != null && traversableCodes.Exists(c => feet.Code.Path.Contains(c));
+		if (!passable && Collides(x, tmpPos.InternalY, z)) return false;
+		if (blockAccessor.GetBlock(tmpPos, 2).GetTraversalCost(tmpPos, EnumAICreatureType.Humanoid) > 10000f) return false;
+		return GroundTop(x, y - 1, z, dim) > 0f;
+	}
+
+	// 0 when the block cannot be stood on.
+	private float GroundTop(int x, int y, int z, int dim)
+	{
+		tmpPos.Set(x, y, z);
+		tmpPos.dimension = dim;
+		Block ground = blockAccessor.GetBlock(tmpPos);
+		if (!ground.CanStep || ground.GetTraversalCost(tmpPos, EnumAICreatureType.Humanoid) > 10000f) return 0f;
+		float top = 0f;
+		Cuboidf[] boxes = ground.GetCollisionBoxes(blockAccessor, tmpPos);
+		if (boxes != null) foreach (Cuboidf box in boxes) top = Math.Max(top, box.Y2);
+		return top;
+	}
+
+	private bool Collides(int x, int internalY, int z)
+	{
+		tmpVec.Set(x + 0.5, internalY, z + 0.5);
+		return collTester.IsColliding(blockAccessor, entityCollBox, tmpVec, alsoCheckTouch: false);
+	}
+
+	// Whether any search could end in this cell. The space above an anvil or oven looks fine but
+	// cannot be climbed into, and every attempt used up the whole search budget.
+	public bool CanBeReached(BlockPos cell)
+	{
+		int x = cell.X, y = cell.Y, z = cell.Z, dim = cell.dimension;
+		bool standable = CanStandAt(x, y, z, dim);
+		if (standable)
+		{
+			float top = GroundTop(x, y - 1, z, dim);
+			if (top >= 1f && top <= stepHeight) return true;
+		}
+		foreach (Cardinal c in Cardinal.ALL)
+		{
+			if (CanStandAt(x + c.Normali.X, y, z + c.Normali.Z, dim)) return true;
+			if (standable && CanStandAt(x + c.Normali.X, y + 1, z + c.Normali.Z, dim)) return true;
+		}
+		return false;
+	}
+
+	private static readonly int[] standHeights = { 0, -1, 1, -2 };
+
+	// The cell itself when it can be reached, else a standable one beside it from which the job can
+	// still be done. Later attempts try the next one, in case the first is behind a wall.
+	public BlockPos ReachableNear(BlockPos cell, Vec3d from, int attempt, System.Func<Vec3d, bool> goodEnough)
+	{
+		if (CanBeReached(cell)) return cell;
+		List<(BlockPos Pos, double Score)> found = null;
+		for (int dx = -1; dx <= 1; dx++)
+		for (int dz = -1; dz <= 1; dz++)
+		foreach (int dy in standHeights)
+		{
+			BlockPos p = cell.AddCopy(dx, dy, dz);
+			if (p.Equals(cell) || !goodEnough(new Vec3d(p.X + 0.5, p.InternalY, p.Z + 0.5))) continue;
+			if (!CanStandAt(p.X, p.Y, p.Z, p.dimension)) continue;
+			double score = (dx != 0 && dz != 0 ? 10000.0 : 0.0) + from.SquareDistanceTo(p.X + 0.5, p.InternalY, p.Z + 0.5);
+			(found ??= new List<(BlockPos, double)>()).Add((p, score));
+			break;
+		}
+		if (found == null) return cell;
+		found.Sort((a, b) => a.Score.CompareTo(b.Score));
+		return found[attempt % found.Count].Pos;
+	}
+
+	// Closest standable height in this column, or null.
+	public BlockPos GroundNear(BlockPos cell, int maxOffset)
+	{
+		for (int d = 0; d <= maxOffset; d++)
+		{
+			if (CanStandAt(cell.X, cell.Y - d, cell.Z, cell.dimension)) return cell.DownCopy(d);
+			if (d > 0 && CanStandAt(cell.X, cell.Y + d, cell.Z, cell.dimension)) return cell.UpCopy(d);
+		}
+		return null;
 	}
 
 	public void SetEntityCollisionBox(Cuboidf collBox)

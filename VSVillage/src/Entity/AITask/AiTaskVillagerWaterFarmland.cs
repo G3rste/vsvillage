@@ -21,6 +21,8 @@ public class AiTaskVillagerWaterFarmland : AiTaskGotoAndInteract
 		waterCooldownMs = ((taskConfig["waterCooldownSeconds"] != null) ? (taskConfig["waterCooldownSeconds"].AsInt(30) * 1000) : 30000);
 	}
 
+	public override bool CanEverRun => base.CanEverRun && IsFarmer();
+
 	protected override Vec3d GetTargetPos()
 	{
 		if (!IsFarmer())
@@ -30,7 +32,7 @@ public class AiTaskVillagerWaterFarmland : AiTaskGotoAndInteract
 		// Search around the farmer's current position so she can wander between
 		// her workstation and fields without the task constantly anchoring her
 		// back home. The villagergotowork task brings her back periodically.
-		POIRegistry poiReg = entity.Api.ModLoader.GetModSystem<POIRegistry>();
+		POIRegistry poiReg = SystemCache<POIRegistry>.Get(entity.Api);
 		BlockEntityFarmland driestFarmland = null;
 		float lowestMoisture = float.MaxValue;
 		// Anchored on the farmer's own workstation so farmers split the field between them.
@@ -155,6 +157,8 @@ public class AiTaskVillagerWaterFarmland : AiTaskGotoAndInteract
 	{
 		recentlyWateredFarmland[pos.Copy()] = entity.World.ElapsedMilliseconds;
 	}
+
+	internal static void ClearStatics() => recentlyWateredFarmland.Clear();
 
 	private bool IsFarmer()
 	{

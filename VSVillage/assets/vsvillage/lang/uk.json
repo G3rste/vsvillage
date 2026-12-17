@@ -392,5 +392,11 @@
     "dialogue-mechbeforetimes": "Цей підрозділ не було створено для взаємодії з іншими архівами, які б зберігали інформацію, яку ви шукаєте. Я налаштований годинниковим механізмом, який змушує мене дивитися вперед... а не позаду. Якщо у мене є така інформація, то вона обмежена.",
     "management-recover-villagers": "Відновити жителів села",
     "management-recover-fixtures": "Відновити світильники",
-    "management-dismiss-mechhelper": "Звільнити Settlement Keeper"
+    "management-dismiss-mechhelper": "Звільнити Settlement Keeper",
+    "villager-death-by-entity":"{0} ({1}) загинув від {2}.",
+    "villager-death-fall":"{0} ({1}) загинув при падінні.",
+    "villager-death-drown":"{0} ({1}) потонув.",
+    "villager-death-void":"{0} ({1}) загинув у порожнечі.",
+    "villager-death-by-cause":"{0} ({1}) помер від {2}.",
+    "villager-death-unknown":"{0} ({1}) помер."
 }

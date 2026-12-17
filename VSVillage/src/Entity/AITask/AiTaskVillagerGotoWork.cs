@@ -42,7 +42,7 @@ public class AiTaskVillagerGotoWork : AiTaskGotoAndInteract
         }
         if (behavior.Profession == EnumVillagerProfession.trader)
         {
-            BlockPos stallPos = entity.World.Api.ModLoader.GetModSystem<TravellingTraderManager>()?.GetActiveStallPos(village.Id);
+            BlockPos stallPos = SystemCache<TravellingTraderManager>.Get(entity.World.Api)?.GetActiveStallPos(village.Id);
             if (stallPos != null)
             {
                 workstationPos = stallPos.Copy();
@@ -94,7 +94,12 @@ public class AiTaskVillagerGotoWork : AiTaskGotoAndInteract
 
     public override bool ShouldExecute()
     {
-        if (!base.ShouldExecute()) return false;
+        // Time first: the base call looks up workstations and stalls.
+        return TimeAllows() && base.ShouldExecute();
+    }
+
+    private bool TimeAllows()
+    {
         if (IntervalUtil.matchesCurrentTime(duringDayTimeFrames, entity.World, offset)) return true;
         // 30s-idle fallback fires only during daytime hours (7-20). Lets a baker whose
         // oven task keeps failing walk back to their workstation, but never at night.

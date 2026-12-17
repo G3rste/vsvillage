@@ -34,6 +34,9 @@ public class AiTaskVillagerGotoGatherspot : AiTaskGotoAndInteract
         brazier = null;
     }
 
+	public override bool CanEverRun => base.CanEverRun
+		&& !(entity?.Code?.Path is string p && (p.EndsWith("-soldier") || p.EndsWith("-archer")));
+
     protected override Vec3d GetTargetPos()
 	{
 		ICoreAPI api = entity.Api;

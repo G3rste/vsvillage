@@ -12,7 +12,7 @@ namespace VsVillage;
 
 // Shepherd task: once per day find a generation-0 enclosed animal, tame it
 // (set generation to 1) and broadcast a notification to all players.
-public class AiTaskVillagerTameAnimal : AiTaskBase
+public class AiTaskVillagerTameAnimal : AiTaskBase, IVillagerTask
 {
     private float searchRadius = 30f;
 
@@ -29,6 +29,8 @@ public class AiTaskVillagerTameAnimal : AiTaskBase
         if (taskConfig["searchRadius"] != null)
             searchRadius = taskConfig["searchRadius"].AsFloat(30f);
     }
+
+    public bool CanEverRun => IsShepherd();
 
     public override bool ShouldExecute()
     {
@@ -117,7 +119,7 @@ public class AiTaskVillagerTameAnimal : AiTaskBase
         // Coordinates stay in the server log only, never in chat.
         entity.World.Logger.Notification($"[VsVillage] {shepherdName} ({villageName}) tamed a {animalName} at ({coords.X}, {coords.Y}, {coords.Z}).");
 
-        if (!(entity.Api.ModLoader.GetModSystem<VillageGenerator>()?.Config?.ShowTamingMessages ?? true)) return;
+        if (!(SystemCache<VillageGenerator>.Get(entity.Api)?.Config?.ShowTamingMessages ?? true)) return;
 
         // Everyone inside the village hears it. A server-wide broadcast per tame was spam.
         string msg = Lang.Get("vsvillage:shepherd-tamed-animal", shepherdName, villageName, animalName);

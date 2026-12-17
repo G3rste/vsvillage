@@ -1,0 +1,163 @@
+{
+    "selling": {
+        "maxItems": 16,
+        "list": [
+            {
+                "code": "vsvillage:workstation-mayor-east",
+                "type": "block",
+                "stacksize": 1,
+                "stock": {
+                    "avg": 2,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 2
+                }
+            },
+            {
+                "code": "vsvillage:workstation-soldier-east",
+                "type": "block",
+                "stacksize": 1,
+                "stock": {
+                    "avg": 2,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 2
+                }
+            },
+            {
+                "code": "vsvillage:workstation-farmer-east",
+                "type": "block",
+                "stacksize": 1,
+                "stock": {
+                    "avg": 2,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 2
+                }
+            },
+            {
+                "code": "vsvillage:workstation-shepherd-east",
+                "type": "block",
+                "stacksize": 1,
+                "stock": {
+                    "avg": 2,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 2
+                }
+            },
+            {
+                "code": "vsvillage:workstation-smith-east",
+                "type": "block",
+                "stacksize": 1,
+                "stock": {
+                    "avg": 2,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 2
+                }
+            },
+            {
+                "code": "vsvillage:workstation-herbalist-east",
+                "type": "block",
+                "stacksize": 1,
+                "stock": {
+                    "avg": 2,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 2
+                }
+            },
+            {
+                "code": "vsvillage:workstation-trader-east",
+                "type": "block",
+                "stacksize": 1,
+                "stock": {
+                    "avg": 2,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 2
+                }
+            },
+            {
+                "code": "vsvillage:workstation-baker-east",
+                "type": "block",
+                "stacksize": 1,
+                "stock": {
+                    "avg": 2,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 2
+                }
+            },
+            {
+                "code": "vsvillage:workstation-builder-east",
+                "type": "block",
+                "stacksize": 1,
+                "stock": {
+                    "avg": 2,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 2
+                }
+            },
+            {
+                "code": "vsvillage:workstation-angler-east",
+                "type": "block",
+                "stacksize": 1,
+                "stock": {
+                    "avg": 2,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 2
+                }
+            },
+            {
+                "code": "vsvillage:workstation-woodworker-east",
+                "type": "block",
+                "stacksize": 1,
+                "stock": {
+                    "avg": 2,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 2
+                }
+            },
+            {
+                "code": "vsvillage:workstation-stonemason-east",
+                "type": "block",
+                "stacksize": 1,
+                "stock": {
+                    "avg": 2,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 2
+                }
+            }
+        ]
+    }
+}

@@ -1,6 +1,6 @@
 {
   "code": "village-mechhelper",
-  "class": "EntityTrader",
+  "class": "EntityMechHelper",
   "tags": [
     "mechanical",
     "trader",
@@ -96,7 +96,7 @@
       },
       {
         "code": "idle",
-        "animation": "idlecalm",
+        "animation": "idle",
         "blendMode": "Average",
         "triggeredBy": {
           "defaultAnim": true
@@ -166,7 +166,7 @@
             "maxduration": 25000,
             "mincooldown": 30000,
             "maxcooldown": 60000,
-            "animation": "sleep",
+            "animation": "idle",
             "animationSpeed": 1.75
           }
         ]

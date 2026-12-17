@@ -7,7 +7,7 @@ using Vintagestory.API.MathTools;
 
 namespace VsVillage;
 
-public class AiTaskVillagerPatrol : AiTaskBase
+public class AiTaskVillagerPatrol : AiTaskBase, IVillagerTask
 {
 	private Vec3d targetPos;
 
@@ -52,7 +52,7 @@ public class AiTaskVillagerPatrol : AiTaskBase
 		{
 			patrolOffset = taskConfig["patrolOffset"].AsFloat(5f);
 		}
-		pathfinder = new VillagerAStarNew(entity.World.GetCachingBlockAccessor(synchronize: false, relight: false), entity.World, entity);
+		pathfinder = VillagerAStarNew.For(entity);
 
 		string codePath = entity.Code?.Path ?? "";
 		string onlyFor  = taskConfig["onlyForEntitySuffix"].AsString(null);
@@ -61,6 +61,8 @@ public class AiTaskVillagerPatrol : AiTaskBase
 			(onlyFor  == null || codePath.EndsWith(onlyFor))  &&
 			(exclude  == null || !codePath.EndsWith(exclude));
 	}
+
+	public bool CanEverRun => _isApplicableToThisEntity && IsSoldierOrArcher();
 
 	public override bool ShouldExecute()
 	{

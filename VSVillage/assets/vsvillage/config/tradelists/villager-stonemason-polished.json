@@ -1,0 +1,449 @@
+{
+    "selling": {
+        "maxItems": 12,
+        "list": [
+            {
+                "code": "game:rockpolished-andesite",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 1.5
+                }
+            },
+            {
+                "code": "game:rockpolished-chalk",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 1.5
+                }
+            },
+            {
+                "code": "game:rockpolished-chert",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 1.5
+                }
+            },
+            {
+                "code": "game:rockpolished-conglomerate",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 1.5
+                }
+            },
+            {
+                "code": "game:rockpolished-limestone",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 1.5
+                }
+            },
+            {
+                "code": "game:rockpolished-claystone",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 1.5
+                }
+            },
+            {
+                "code": "game:rockpolished-granite",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 1.5
+                }
+            },
+            {
+                "code": "game:rockpolished-sandstone",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 1.5
+                }
+            },
+            {
+                "code": "game:rockpolished-shale",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 1.5
+                }
+            },
+            {
+                "code": "game:rockpolished-basalt",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 1.5
+                }
+            },
+            {
+                "code": "game:rockpolished-peridotite",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 1.5
+                }
+            },
+            {
+                "code": "game:rockpolished-phyllite",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 1.5
+                }
+            },
+            {
+                "code": "game:rockpolished-slate",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 1.5
+                }
+            },
+            {
+                "code": "game:rockpolished-bauxite",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 1.5
+                }
+            },
+            {
+                "code": "game:rockpolished-whitemarble",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 1.5
+                }
+            },
+            {
+                "code": "game:rockpolished-redmarble",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 1.5
+                }
+            },
+            {
+                "code": "game:rockpolished-greenmarble",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 6,
+                    "var": 1.5
+                }
+            },
+            {
+                "code": "game:polishedrockslab-andesite-down-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:polishedrockslab-chalk-down-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:polishedrockslab-chert-down-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:polishedrockslab-conglomerate-down-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:polishedrockslab-limestone-down-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:polishedrockslab-claystone-down-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:polishedrockslab-granite-down-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:polishedrockslab-sandstone-down-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:polishedrockslab-shale-down-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:polishedrockslab-basalt-down-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:polishedrockslab-peridotite-down-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:polishedrockslab-phyllite-down-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:polishedrockslab-slate-down-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:polishedrockslab-bauxite-down-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:polishedrockslab-whitemarble-down-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:polishedrockslab-redmarble-down-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:polishedrockslab-greenmarble-down-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            }
+        ]
+    }
+}

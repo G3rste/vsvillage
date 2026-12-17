@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using Vintagestory.API.Common;
 using Vintagestory.API.Common.Entities;
 using Vintagestory.API.Datastructures;
@@ -10,17 +10,6 @@ namespace VsVillage;
 public class AiTaskVillagerShepherdTend : AiTaskGotoAndInteract
 {
     private float minRange;
-
-    // Livestock code prefixes; matched via FirstCodePart so variants (-baby, -male, etc.) all qualify.
-    private static readonly string[] LivestockPrefixes =
-    {
-        "sheep", "ram", "ewe", "lamb",
-        "cow",   "bull",  "calf",
-        "chicken", "hen",  "rooster", "chick",
-        "pig",     "sow",  "piglet",
-        "goat",
-        "alpaca", "llama"
-    };
 
     public AiTaskVillagerShepherdTend(EntityAgent entity, JsonObject taskConfig, JsonObject aiConfig)
         : base(entity, taskConfig, aiConfig)
@@ -38,6 +27,8 @@ public class AiTaskVillagerShepherdTend : AiTaskGotoAndInteract
             EaseOutSpeed   = 3f
         }.Init();
     }
+
+    public override bool CanEverRun => base.CanEverRun && IsShepherd();
 
     protected override Vec3d GetTargetPos()
     {
@@ -98,14 +89,7 @@ public class AiTaskVillagerShepherdTend : AiTaskGotoAndInteract
     private bool IsShepherd()
         => entity?.Code?.Path?.EndsWith("-shepherd") == true;
 
-    private static bool IsLivestock(Entity e)
-    {
-        string firstPart = e.Code?.FirstCodePart();
-        if (string.IsNullOrEmpty(firstPart)) return false;
-        foreach (string prefix in LivestockPrefixes)
-        {
-            if (firstPart == prefix) return true;
-        }
-        return false;
-    }
+    // Shares the hire check's species test so the two cannot disagree about what livestock is,
+    // and so hares and modded stock need no second hand-maintained list.
+    private static bool IsLivestock(Entity e) => VillagerHireRequirementChecker.IsLivestockEntity(e);
 }

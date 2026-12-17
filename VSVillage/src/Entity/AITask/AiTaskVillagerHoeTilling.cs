@@ -24,6 +24,8 @@ public class AiTaskVillagerHoeTilling : AiTaskGotoAndInteract
         }.Init();
     }
 
+    public override bool CanEverRun => base.CanEverRun && IsFarmer();
+
     protected override Vec3d GetTargetPos()
     {
         if (!IsFarmer()) return null;
@@ -31,7 +33,7 @@ public class AiTaskVillagerHoeTilling : AiTaskGotoAndInteract
         // Use the same POI lookup that cultivate uses. The 0.2 random chance
         // in the predicate spreads the farmer's picks across multiple tiles
         // each cycle so she doesn't stand at the same square forever.
-        nearestFarmland = entity.Api.ModLoader.GetModSystem<POIRegistry>()
+        nearestFarmland = SystemCache<POIRegistry>.Get(entity.Api)
             .GetNearestPoi(entity.Pos.XYZ, maxDistance, isValidFarmland) as BlockEntityFarmland;
         if (nearestFarmland == null) return null;
 

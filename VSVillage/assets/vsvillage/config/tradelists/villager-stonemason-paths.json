@@ -1,0 +1,111 @@
+{
+    "selling": {
+        "maxItems": 8,
+        "list": [
+            {
+                "code": "game:stonepath-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 6,
+                    "var": 2
+                },
+                "price": {
+                    "avg": 2,
+                    "var": 0.5
+                }
+            },
+            {
+                "code": "game:stonepathslab-free",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 6,
+                    "var": 2
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0.25
+                }
+            },
+            {
+                "code": "game:stonepathstairs-up-north-free",
+                "type": "block",
+                "stacksize": 8,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 2,
+                    "var": 0.5
+                }
+            },
+            {
+                "code": "game:stonepathfullblock",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 2,
+                    "var": 0.5
+                }
+            },
+            {
+                "code": "game:quern-granite",
+                "type": "block",
+                "stacksize": 1,
+                "stock": {
+                    "avg": 2,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:quern-andesite",
+                "type": "block",
+                "stacksize": 1,
+                "stock": {
+                    "avg": 2,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:quern-basalt",
+                "type": "block",
+                "stacksize": 1,
+                "stock": {
+                    "avg": 2,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            },
+            {
+                "code": "game:quern-peridotite",
+                "type": "block",
+                "stacksize": 1,
+                "stock": {
+                    "avg": 2,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 4,
+                    "var": 1.0
+                }
+            }
+        ]
+    }
+}

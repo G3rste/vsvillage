@@ -360,5 +360,11 @@
     "dialogue-mechbeforetimes": "이 장치는 당신이 찾는 정보를 보관할 다른 기록 보관소와 인터페이스하도록 구축되지 않았습니다. 나는 나를 움직이는 시계 장치 덕분에 뒤가 아닌 앞을 바라볼 수 있게 되었습니다. 그러한 정보를 가지고 있다면 그것은 제한적입니다.",
     "management-recover-villagers": "마을 주민 복구",
     "management-recover-fixtures": "설비 복구",
-    "management-dismiss-mechhelper": "정착지 관리인 해고"
+    "management-dismiss-mechhelper": "정착지 관리인 해고",
+    "villager-death-by-entity":"{0}({1})을(를) 처치한 대상: {2}.",
+    "villager-death-fall":"{0}({1})은(는) 추락사했습니다.",
+    "villager-death-drown":"{0}({1})은(는) 익사했습니다.",
+    "villager-death-void":"{0}({1})은(는) 공허에서 사망했습니다.",
+    "villager-death-by-cause":"{0}({1})의 사인: {2}.",
+    "villager-death-unknown":"{0}({1})은(는) 사망했습니다."
 }

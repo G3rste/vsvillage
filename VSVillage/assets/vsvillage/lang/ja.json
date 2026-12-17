@@ -392,5 +392,11 @@
     "dialogue-mechbeforetimes": "このユニットは、あなたが探している情報を保持する他のアーカイブと連携するために設立されたものではありません。私は時計仕掛けのおかげで、後ろではなく前を見るようになっています。私がそのような情報を持っているとしても、それは限られています。",
     "management-recover-villagers": "村人を回復する",
     "management-recover-fixtures": "フィクスチャを回復する",
-    "management-dismiss-mechhelper": "和解管理人を解雇する"
+    "management-dismiss-mechhelper": "和解管理人を解雇する",
+    "villager-death-by-entity":"{0}（{1}）を倒した者：{2}。",
+    "villager-death-fall":"{0}（{1}）は転落死しました。",
+    "villager-death-drown":"{0}（{1}）は溺死しました。",
+    "villager-death-void":"{0}（{1}）は虚空で死亡しました。",
+    "villager-death-by-cause":"{0}（{1}）の死因：{2}。",
+    "villager-death-unknown":"{0}（{1}）は死亡しました。"
 }

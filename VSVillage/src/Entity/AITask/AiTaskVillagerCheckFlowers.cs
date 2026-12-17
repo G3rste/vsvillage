@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
 using Vintagestory.API.MathTools;
@@ -28,6 +29,8 @@ public class AiTaskVillagerCheckFlowers : AiTaskGotoAndInteract
         minDistance = taskConfig["minDistance"].AsFloat(0f);
     }
 
+    public override bool CanEverRun => base.CanEverRun && IsHerbalist();
+
     protected override Vec3d GetTargetPos()
     {
         if (!IsHerbalist()) return null;
@@ -42,41 +45,48 @@ public class AiTaskVillagerCheckFlowers : AiTaskGotoAndInteract
         int r = (int)maxDistance;
         Village village = beh?.Village;
         if (village != null && village.Radius < r) r = village.Radius;
-        int wsY = ws.Y;
+        long now = entity.World.ElapsedMilliseconds;
+        if (!scan.Fresh(now, ws)) ScanAround(ba, ws, (int)maxDistance, scan.Restart(now, ws));
+
         double minDistSq = (double)(minDistance * minDistance);
         BlockPos best = null;
         double bestDistSq = double.MaxValue;
-        BlockPos tmp = new BlockPos(0);
-
-        for (int dx = -r; dx <= r; dx++)
+        foreach (BlockPos pos in scan.Spots)
         {
-            for (int dz = -r; dz <= r; dz++)
-            {
-                for (int dy = -3; dy <= 3; dy++)
-                {
-                    tmp.Set(ws.X + dx, wsY + dy, ws.Z + dz);
-                    Block b = ba.GetBlock(tmp);
-                    string path = b?.Code?.Path;
-                    if (path == null) continue;
-                    // Match only the real flower-*-{free,snow} vanilla blocktype, not flowerpot/planter/wildflower/crop.
-                    if (!path.StartsWith("flower-")) continue;
-                    if (!path.EndsWith("-free") && !path.EndsWith("-snow")) continue;
-
-                    double dsq = (double)(dx * dx + dz * dz + dy * dy);
-                    // Skip flowers inside the no-go floor around her workstation.
-                    if (dsq < minDistSq) continue;
-                    if (dsq < bestDistSq)
-                    {
-                        bestDistSq = dsq;
-                        best = tmp.Copy();
-                    }
-                }
-            }
+            int dx = pos.X - ws.X, dy = pos.Y - ws.Y, dz = pos.Z - ws.Z;
+            if (Math.Abs(dx) > r || Math.Abs(dz) > r) continue;
+            double dsq = dx * dx + dz * dz + dy * dy;
+            // Skip flowers inside the no-go floor around her workstation.
+            if (dsq < minDistSq || dsq >= bestDistSq) continue;
+            if (!IsFlower(ba.GetBlock(pos))) continue;
+            bestDistSq = dsq;
+            best = pos;
         }
 
         if (best == null) return null;
         // Stand at the flower's XZ centre at ground level.
         return best.ToVec3d().Add(0.5, 0.0, 0.5);
+    }
+
+    private readonly ScanCache scan = new ScanCache();
+
+    private static void ScanAround(IBlockAccessor ba, BlockPos ws, int r, List<BlockPos> found)
+    {
+        BlockPos tmp = new BlockPos(ws.dimension);
+        for (int dx = -r; dx <= r; dx++)
+        for (int dz = -r; dz <= r; dz++)
+        for (int dy = -3; dy <= 3; dy++)
+        {
+            tmp.Set(ws.X + dx, ws.Y + dy, ws.Z + dz);
+            if (IsFlower(ba.GetBlock(tmp))) found.Add(tmp.Copy());
+        }
+    }
+
+    // Match only the real flower-*-{free,snow} vanilla blocktype, not flowerpot/planter/wildflower/crop.
+    private static bool IsFlower(Block b)
+    {
+        string path = b?.Code?.Path;
+        return path != null && path.StartsWith("flower-") && (path.EndsWith("-free") || path.EndsWith("-snow"));
     }
 
     protected override void ApplyInteractionEffect()

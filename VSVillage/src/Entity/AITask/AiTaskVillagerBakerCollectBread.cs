@@ -24,6 +24,8 @@ public class AiTaskVillagerBakerCollectBread : AiTaskVillagerBakerBase
     {
     }
 
+    public override bool CanEverRun => base.CanEverRun && IsBaker();
+
     protected override Vec3d GetTargetPos()
     {
         if (!IsBaker()) return null;
@@ -49,11 +51,11 @@ public class AiTaskVillagerBakerCollectBread : AiTaskVillagerBakerBase
         return oven.Pos.ToVec3d().Add(0.5, 1.0, 0.5);
     }
 
-    protected override bool InteractionPossible()
+    protected override bool CanInteractFrom(Vec3d pos)
     {
         if (targetPos == null) return false;
-        double dx = entity.Pos.X - targetPos.X;
-        double dz = entity.Pos.Z - targetPos.Z;
+        double dx = pos.X - targetPos.X;
+        double dz = pos.Z - targetPos.Z;
         // 4.0 = 2 blocks horizontal. Prior 49.0 (7 blocks) was way too far.
         return dx * dx + dz * dz < 4.0;
     }

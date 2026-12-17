@@ -1,0 +1,136 @@
+{
+    "components": [
+        {
+            "code": "testhasmet",
+            "owner": "trader",
+            "type": "condition",
+            "variable": "entity.hasmet",
+            "isNotValue": "true",
+            "thenJumpTo": "firstmeet-intro",
+            "elseJumpTo": "welcomeback"
+        },
+        {
+            "code": "firstmeet-intro",
+            "owner": "player",
+            "type": "talk",
+            "text": [
+                {
+                    "value": "vsvillage:dialogue-introduce",
+                    "jumpTo": "firstmeet"
+                }
+            ]
+        },
+        {
+            "code": "firstmeet",
+            "owner": "trader",
+            "type": "talk",
+            "setVariables": {
+                "entity.hasmet": "true"
+            },
+            "text": [
+                {
+                    "value": "vsvillage:dialogue-mason-greet",
+                    "jumpTo": "main"
+                }
+            ]
+        },
+        {
+            "code": "welcomeback",
+            "owner": "trader",
+            "type": "talk",
+            "text": [
+                {
+                    "value": "vsvillage:dialogue-mason-welcomeback",
+                    "jumpTo": "main"
+                }
+            ]
+        },
+        {
+            "code": "main",
+            "owner": "player",
+            "type": "talk",
+            "text": [
+                {
+                    "value": "vsvillage:dialogue-mason-polished",
+                    "jumpTo": "shop-polished"
+                },
+                {
+                    "value": "vsvillage:dialogue-mason-cobblestone",
+                    "jumpTo": "shop-cobblestone"
+                },
+                {
+                    "value": "vsvillage:dialogue-mason-bricks",
+                    "jumpTo": "shop-bricks"
+                },
+                {
+                    "value": "vsvillage:dialogue-mason-walls",
+                    "jumpTo": "shop-walls"
+                },
+                {
+                    "value": "vsvillage:dialogue-mason-paths",
+                    "jumpTo": "shop-paths"
+                },
+                {
+                    "value": "vsvillage:dialogue-openquests",
+                    "jumpTo": "openquests"
+                }
+            ]
+        },
+        {
+            "code": "shop-polished",
+            "owner": "trader",
+            "trigger": "vsvillagemasonshop",
+            "triggerdata": {
+                "list": "polished"
+            },
+            "jumpTo": "welcomeback"
+        },
+        {
+            "code": "shop-cobblestone",
+            "owner": "trader",
+            "trigger": "vsvillagemasonshop",
+            "triggerdata": {
+                "list": "cobblestone"
+            },
+            "jumpTo": "welcomeback"
+        },
+        {
+            "code": "shop-bricks",
+            "owner": "trader",
+            "trigger": "vsvillagemasonshop",
+            "triggerdata": {
+                "list": "bricks"
+            },
+            "jumpTo": "welcomeback"
+        },
+        {
+            "code": "shop-walls",
+            "owner": "trader",
+            "trigger": "vsvillagemasonshop",
+            "triggerdata": {
+                "list": "walls"
+            },
+            "jumpTo": "welcomeback"
+        },
+        {
+            "code": "shop-paths",
+            "owner": "trader",
+            "trigger": "vsvillagemasonshop",
+            "triggerdata": {
+                "list": "paths"
+            },
+            "jumpTo": "welcomeback"
+        },
+        {
+            "code": "openquests",
+            "owner": "trader",
+            "type": "talk",
+            "text": [
+                {
+                    "value": "vsvillage:dialogue-no-quests",
+                    "jumpTo": "main"
+                }
+            ]
+        }
+    ]
+}

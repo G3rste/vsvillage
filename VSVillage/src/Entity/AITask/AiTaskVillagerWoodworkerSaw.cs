@@ -24,6 +24,8 @@ public class AiTaskVillagerWoodworkerSaw : AiTaskGotoAndInteract
         sawAnimCode = taskConfig["sawAnimation"].AsString("hoe-till");
     }
 
+    public override bool CanEverRun => base.CanEverRun && IsWoodworker();
+
     protected override Vec3d GetTargetPos()
     {
         if (!IsWoodworker()) return null;
@@ -43,11 +45,11 @@ public class AiTaskVillagerWoodworkerSaw : AiTaskGotoAndInteract
         return sawhorseStandPos;
     }
 
-    protected override bool InteractionPossible()
+    protected override bool CanInteractFrom(Vec3d pos)
     {
         if (targetPos == null) return false;
-        double dx = entity.Pos.X - targetPos.X;
-        double dz = entity.Pos.Z - targetPos.Z;
+        double dx = pos.X - targetPos.X;
+        double dz = pos.Z - targetPos.Z;
         // Tight: must be at the stand spot, otherwise she plays hoe-till from across the room.
         return dx * dx + dz * dz < 2.25;
     }

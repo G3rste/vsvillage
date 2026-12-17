@@ -360,5 +360,11 @@
     "dialogue-mechbeforetimes": "Questa unità non è stata istituita per interfacciarsi con altri archivi che conserverebbero le informazioni che cerchi. Sono impostato in virtù del meccanismo che mi spinge a guardare avanti... non indietro. Se dispongo di tali informazioni, sono limitate.",
     "management-recover-villagers": "Recupera gli abitanti del villaggio",
     "management-recover-fixtures": "Recupera gli infissi",
-    "management-dismiss-mechhelper": "Licenziare il custode dell'insediamento"
+    "management-dismiss-mechhelper": "Licenziare il custode dell'insediamento",
+    "villager-death-by-entity":"{0} ({1}) è stato ucciso da {2}.",
+    "villager-death-fall":"{0} ({1}) è morto dopo una caduta.",
+    "villager-death-drown":"{0} ({1}) è annegato.",
+    "villager-death-void":"{0} ({1}) è morto nel vuoto.",
+    "villager-death-by-cause":"{0} ({1}) è morto a causa di {2}.",
+    "villager-death-unknown":"{0} ({1}) è morto."
 }

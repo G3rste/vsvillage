@@ -18,6 +18,7 @@ public class AiTaskVillagerChaseEntity : AiTaskGotoAndInteract
 
     // Entity code patterns read from JSON "entityCodes".
     private readonly List<string> entityCodes = new List<string>();
+    private readonly EntityCodeMatcher codeMatcher;
 
     // Optional entity-suffix allow-list (e.g. ["-soldier", "-archer"]).
     private readonly List<string> requiredSuffixes = new List<string>();
@@ -30,6 +31,11 @@ public class AiTaskVillagerChaseEntity : AiTaskGotoAndInteract
     // Repath as target moves.
     private long lastTargetUpdateMs;
     private const long TargetUpdateIntervalMs = 800;
+    private const long FailedRepathDelayMs = 1200;
+
+    protected override int InitialSearchDepth => 2500;
+    protected override int RepathSearchDepth => 1500;
+    protected override int FailureCapMs => RouteBackoff.UrgentCapMs;
 
     // Vertical detection band, deliberately asymmetric. Generous upward so attackers on
     // rooftops, walls and slopes still get answered; tight downward so guards do not dive
@@ -87,6 +93,7 @@ public class AiTaskVillagerChaseEntity : AiTaskGotoAndInteract
                 string s = c.AsString();
                 if (!string.IsNullOrEmpty(s)) entityCodes.Add(s);
             }
+        codeMatcher = new EntityCodeMatcher(entityCodes);
 
         JsonObject[] suffixes = taskConfig["requiredEntitySuffixes"].AsArray();
         if (suffixes != null)
@@ -98,6 +105,8 @@ public class AiTaskVillagerChaseEntity : AiTaskGotoAndInteract
     }
 
     // Target acquisition
+
+    public override bool CanEverRun => base.CanEverRun && IsAllowedEntityType();
 
     protected override Vec3d GetTargetPos()
     {
@@ -120,8 +129,7 @@ public class AiTaskVillagerChaseEntity : AiTaskGotoAndInteract
         targetEntity = null;
 
         // Scan for the nearest matching hostile.
-        targetEntity = entity.World.GetNearestEntity(
-            entity.Pos.XYZ, seekingRange, MaxVertDetectionUp,
+        targetEntity = ThreatScan.Nearest(entity.World, entity.Pos.XYZ, seekingRange, MaxVertDetectionUp,
             e => e != entity && e.Alive && e.IsInteractable && WithinVerticalBand(e) && MatchesCode(e) && IsTargetInsideVillage(e));
 
         if (targetEntity != null)
@@ -191,10 +199,20 @@ public class AiTaskVillagerChaseEntity : AiTaskGotoAndInteract
         return engager.Pos.XYZ;
     }
 
+    // Asked every tick while rallying, and the answer barely changes in half a second.
+    private long hostileCheckedAtMs = -1;
+    private long hostileCheckedFor;
+    private bool hostileWasNear;
+    private const long HostileCheckIntervalMs = 500;
+
     private bool HostilePresentNear(Entity engager)
     {
-        return entity.World.GetNearestEntity(
-            engager.Pos.XYZ, seekingRange, MaxVertDetectionUp,
+        long now = entity.World.ElapsedMilliseconds;
+        if (hostileCheckedAtMs >= 0 && hostileCheckedFor == engager.EntityId
+            && now - hostileCheckedAtMs < HostileCheckIntervalMs) return hostileWasNear;
+        hostileCheckedAtMs = now;
+        hostileCheckedFor = engager.EntityId;
+        return hostileWasNear = ThreatScan.Nearest(entity.World, engager.Pos.XYZ, seekingRange, MaxVertDetectionUp,
             e => e != engager && e.Alive && e.IsInteractable && MatchesCode(e)) != null;
     }
 
@@ -257,7 +275,7 @@ public class AiTaskVillagerChaseEntity : AiTaskGotoAndInteract
             if (targetPos == null || approachPos.SquareDistanceTo(targetPos) > 4.0)
             {
                 targetPos = approachPos;
-                AttemptRepath();
+                if (!AttemptRepath()) lastTargetUpdateMs = now + FailedRepathDelayMs;
             }
         }
 
@@ -299,7 +317,7 @@ public class AiTaskVillagerChaseEntity : AiTaskGotoAndInteract
             if (targetPos == null || approachPos.SquareDistanceTo(targetPos) > 4.0)
             {
                 targetPos = approachPos;
-                AttemptRepath();
+                if (!AttemptRepath()) lastTargetUpdateMs = now + FailedRepathDelayMs;
             }
         }
 
@@ -329,6 +347,9 @@ public class AiTaskVillagerChaseEntity : AiTaskGotoAndInteract
 
     // Chase just navigates; melee-attack handles the strike. Skip InteractionPossible too (chase has no arrival "interaction").
     protected override bool InteractionPossible() => false;
+
+    // A moving target is approached as it is, never snapped to a cell beside it.
+    protected override bool CanInteractFrom(Vec3d pos) => false;
 
     // Ally coordination (mirrors AiTaskVillagerSeekEntity)
 
@@ -395,21 +416,5 @@ public class AiTaskVillagerChaseEntity : AiTaskGotoAndInteract
         return (dx * dx + dz * dz) <= seekingRange * seekingRange * 2f;
     }
 
-    private bool MatchesCode(Entity e)
-    {
-        string path = e.Code?.Path ?? "";
-        foreach (string pattern in entityCodes)
-        {
-            if (pattern.EndsWith("*"))
-            {
-                string prefix = pattern.Substring(0, pattern.Length - 1);
-                if (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
-            }
-            else if (string.Equals(path, pattern, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
+    private bool MatchesCode(Entity e) => codeMatcher.Matches(e);
 }

@@ -119,6 +119,14 @@ public static class TraderShopType
 
 		if (!rebuild) return true;
 
+		Restock(trader);
+		trader.WatchedAttributes.SetString(AppliedAttribute, type);
+		return true;
+	}
+
+	internal static void Restock(EntityTradingHumanoid trader)
+	{
+		TradeProperties props = trader.TradeProps;
 		ClearSlots(trader.Inventory.SellingSlots);
 		ClearSlots(trader.Inventory.BuyingSlots);
 		FillSlots(trader, props.Selling, trader.Inventory.SellingSlots, EnumTradeDirection.Sell);
@@ -137,15 +145,13 @@ public static class TraderShopType
 		}
 		trader.Inventory.ToTreeAttributes(store);
 
-		trader.WatchedAttributes.SetString(AppliedAttribute, type);
 		// MarkAllDirty is what pushes traderInventory to the client; MarkPathDirty is not enough here.
 		trader.WatchedAttributes.MarkAllDirty();
-		return true;
 	}
 
 	// Cart slots (16-19, 36-39) are deliberately untouched: the selling cart can hold
 	// player items and vanilla drops those in InventoryTrader.Close.
-	private static void ClearSlots(ItemSlotTrade[] slots)
+	internal static void ClearSlots(ItemSlotTrade[] slots)
 	{
 		foreach (ItemSlotTrade slot in slots)
 		{
@@ -158,7 +164,7 @@ public static class TraderShopType
 
 	// SellingSlots/BuyingSlots are hardcoded to 16 whatever maxItems says, so the array
 	// length is the real cap. Overshooting it silently drops randomly-chosen items.
-	private static void FillSlots(EntityTradingHumanoid trader, TradeList list, ItemSlotTrade[] slots, EnumTradeDirection direction)
+	internal static void FillSlots(EntityTradingHumanoid trader, TradeList list, ItemSlotTrade[] slots, EnumTradeDirection direction)
 	{
 		if (list?.List == null || list.List.Length == 0) return;
 

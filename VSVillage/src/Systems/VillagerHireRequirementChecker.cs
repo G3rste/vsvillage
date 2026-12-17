@@ -31,16 +31,32 @@ public static class VillagerHireRequirementChecker
 
     private const int RoomHeightCap = 15;
 
-    private const int MaxPenRadius = 15;
+    // Give-up bound for the fence BFS, not a target size. At 15 a 28x28 pen with an off-centre
+    // workstation overran it, the whole pen was discarded and only the barn room was counted.
+    private const int MaxPenRadius = 32;
     private const int PenYScan = 3;
+
+    // Domesticated stock counts anywhere in this cylinder around the workstation, so animals that
+    // wander off a pen cell stop silently un-qualifying the shepherd.
+    private const int OwnedAnimalRadius = 32;
+    private const int OwnedAnimalYScan = 16;
 
     // Cylinder scans are O(r^3) and hire/tooltip calls hit them repeatedly. 5s TTL keeps
     // the result fresh enough that players tilling soil see updates within a click or two.
     private const long ScanCacheTtlMs = 5000;
-    private struct CountEntry { public long Stamp; public int Count; }
     private struct FarmlandEntry { public long Stamp; public int Total; public List<string> Keys; public List<int> Values; }
-    private static readonly Dictionary<(string villageId, string fragment), CountEntry> _countCache = new Dictionary<(string, string), CountEntry>();
     private static readonly Dictionary<string, FarmlandEntry> _farmlandCache = new Dictionary<string, FarmlandEntry>();
+
+    // The tame task runs a pen BFS per candidate animal, so at the wider radius this has to be cached.
+    private struct PenEntry { public long Stamp; public HashSet<(int x, int z)> Cells; }
+    private static readonly Dictionary<BlockPos, PenEntry> _penCache = new Dictionary<BlockPos, PenEntry>();
+
+    internal static void ClearCaches()
+    {
+        _farmlandCache.Clear();
+        _penCache.Clear();
+        _fishScanCache.Clear();
+    }
 
     public static string CheckRequirements(EnumVillagerProfession profession, BlockPos workstationPos, Village village, ICoreAPI api)
     {
@@ -63,6 +79,7 @@ public static class VillagerHireRequirementChecker
             EnumVillagerProfession.builder => CheckBuilder(workstationPos, village, api),
             EnumVillagerProfession.angler => CheckAngler(workstationPos, api),
             EnumVillagerProfession.woodworker => CheckWoodworker(workstationPos, api),
+            EnumVillagerProfession.stonemason => CheckStonemason(workstationPos, api),
             _ => null,
         };
     }
@@ -81,6 +98,7 @@ public static class VillagerHireRequirementChecker
             EnumVillagerProfession.builder => CheckBuilder(wsPos, village, api),
             EnumVillagerProfession.angler => CheckAngler(wsPos, api),
             EnumVillagerProfession.woodworker => CheckWoodworker(wsPos, api),
+            EnumVillagerProfession.stonemason => CheckStonemason(wsPos, api),
             _ => null
         };
     }
@@ -129,7 +147,7 @@ public static class VillagerHireRequirementChecker
             // Surface the village-wide farmland count so players who have plenty of fields
             // elsewhere don't think the mod is broken - the workstation just isn't close
             // enough to any of them. The farmer is meant to live next to her fields.
-            int villageFarmland = CountBlocksInVillage(village, "farmland", api.World);
+            int villageFarmland = GetFarmlandStats(village, api).total;
             return $"Farmer workstation must be within {ProximityRadius} blocks of a farmland block. " +
                    $"Till some soil nearby, or move the workstation closer to your fields. " +
                    $"(Your village contains {villageFarmland} farmland tile(s) total - you may have plenty, just none near this workstation.)";
@@ -170,7 +188,7 @@ public static class VillagerHireRequirementChecker
         // === Village-wide aggregate ===
         // Collect all shepherd workstation positions including this one.
         var shepherdPositions = village.Workstations.Values
-            .Where(ws => ws.Profession == EnumVillagerProfession.shepherd)
+            .Where(ws => ws.Profession == EnumVillagerProfession.shepherd && ws.Pos != null)
             .Select(ws => ws.Pos)
             .ToList();
 
@@ -253,7 +271,19 @@ public static class VillagerHireRequirementChecker
     // Returns the XZ cell footprint of the pen reachable from wsPos by BFS,
     // bounded by fence/gate blocks and MaxPenRadius. Falls back to the enclosing room so a
     // barn counts as a pen; returns empty if the workstation is neither fenced in nor indoors.
-    private static HashSet<(int x, int z)> GetPenCells(BlockPos wsPos, ICoreAPI api)
+    public static HashSet<(int x, int z)> GetPenCells(BlockPos wsPos, ICoreAPI api)
+    {
+        long now = api.World.ElapsedMilliseconds;
+        if (_penCache.TryGetValue(wsPos, out PenEntry hit) && now - hit.Stamp < ScanCacheTtlMs)
+            return hit.Cells;
+
+        HashSet<(int x, int z)> cells = ComputePenCells(wsPos, api);
+        if (_penCache.Count > 256) _penCache.Clear();
+        _penCache[wsPos.Copy()] = new PenEntry { Stamp = now, Cells = cells };
+        return cells;
+    }
+
+    private static HashSet<(int x, int z)> ComputePenCells(BlockPos wsPos, ICoreAPI api)
     {
         IBlockAccessor ba = api.World.BlockAccessor;
         var visited = new HashSet<(int x, int z)>();
@@ -342,13 +372,14 @@ public static class VillagerHireRequirementChecker
         return false;
     }
 
-    // Counts livestock animals whose XZ position falls within the cell set.
+    // Livestock standing on a pen cell always counts. Domesticated stock also counts anywhere within
+    // OwnedAnimalRadius, so a bred flock drifting through an open gate keeps the shepherd valid.
     private static int CountAnimalsInCells(HashSet<(int x, int z)> cells, BlockPos wsPos, ICoreAPI api, HashSet<long> seenIds = null)
     {
         if (cells.Count == 0) return 0;
 
-        float searchRadius = MaxPenRadius + 2f;
-        float searchHeight = PenYScan + 14f;
+        float searchRadius = Math.Max(CellSearchRadius(cells, wsPos), OwnedAnimalRadius);
+        float searchHeight = Math.Max(PenYScan + 14f, OwnedAnimalYScan);
 
         Vec3d centerVec = new Vec3d(wsPos.X + 0.5, wsPos.Y + 0.5, wsPos.Z + 0.5);
         Entity[] nearby = api.World.GetEntitiesAround(centerVec, searchRadius, searchHeight);
@@ -357,13 +388,45 @@ public static class VillagerHireRequirementChecker
         foreach (Entity e in nearby)
         {
             if (!IsLivestockEntity(e)) continue;
-            BlockPos ePos = e.Pos.XYZ.AsBlockPos;
-            if (!cells.Contains((ePos.X, ePos.Z))) continue;
-            if (Math.Abs(ePos.Y - wsPos.Y) > PenYScan + 2) continue;
+            if (!CountsForPen(e, cells, wsPos)) continue;
             if (seenIds != null && !seenIds.Add(e.EntityId)) continue;
             count++;
         }
         return count;
+    }
+
+    private static bool CountsForPen(Entity e, HashSet<(int x, int z)> cells, BlockPos wsPos)
+    {
+        BlockPos ePos = e.Pos.XYZ.AsBlockPos;
+        int dy = Math.Abs(ePos.Y - wsPos.Y);
+
+        if (cells.Contains((ePos.X, ePos.Z)) && dy <= PenYScan + 2) return true;
+        if (!IsDomesticated(e) || dy > OwnedAnimalYScan) return false;
+
+        // Tested here rather than left to the search cylinder, which widens to cover a big pen's
+        // corners and would otherwise stretch the owned radius along with it.
+        double dx = e.Pos.X - (wsPos.X + 0.5);
+        double dz = e.Pos.Z - (wsPos.Z + 0.5);
+        return dx * dx + dz * dz <= (double)OwnedAnimalRadius * OwnedAnimalRadius;
+    }
+
+    // Generation is the only livestock ownership marker vanilla 1.22 carries; the shepherd's own
+    // tame task raises a wild animal from 0 to 1, and breeding in captivity raises it further.
+    private static bool IsDomesticated(Entity e) => e.WatchedAttributes.GetInt("generation", 0) >= 1;
+
+    // The cells reach MaxPenRadius on each axis, so a MaxPenRadius-sized cylinder clips the corners
+    // of a legal pen and misses animals standing in them.
+    private static float CellSearchRadius(HashSet<(int x, int z)> cells, BlockPos from)
+    {
+        double worstSq = 0.0;
+        foreach (var (cx, cz) in cells)
+        {
+            double dx = cx - from.X;
+            double dz = cz - from.Z;
+            double sq = dx * dx + dz * dz;
+            if (sq > worstSq) worstSq = sq;
+        }
+        return (float)Math.Sqrt(worstSq) + 2f;
     }
 
     // Livestock entity identification
@@ -374,9 +437,11 @@ public static class VillagerHireRequirementChecker
     };
     private static readonly string[] LoreExact = { "mechhelper" };
 
+    // Vanilla's own handbook lists sheep, goats, pigs, chickens and hares as the farmable animals;
+    // hare only ever qualified through the -male/-female suffix, so it has to be named explicitly.
     private static readonly HashSet<string> KnownLivestockSpecies = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
-        "chicken", "duck", "sheep", "yak", "goat", "pig", "swan", "cow"
+        "chicken", "duck", "sheep", "yak", "goat", "pig", "swan", "cow", "hare"
     };
 
     private static bool IsLoreEntity(string path)
@@ -389,7 +454,7 @@ public static class VillagerHireRequirementChecker
         return false;
     }
 
-    private static bool IsLivestockEntity(Entity entity)
+    public static bool IsLivestockEntity(Entity entity)
     {
         if (!entity.Alive) return false;
         if (entity is EntityPlayer) return false;
@@ -399,11 +464,12 @@ public static class VillagerHireRequirementChecker
         if (entity.Code.Domain == "vsvillage") return false;
         if (IsLoreEntity(path)) return false;
 
-        if (path.EndsWith("-male") || path.EndsWith("-female") || path.EndsWith("-baby"))
-            return true;
+        if (KnownLivestockSpecies.Contains(path.Split('-')[0])) return true;
 
-        string firstSegment = path.Split('-')[0];
-        return KnownLivestockSpecies.Contains(firstSegment);
+        // Vanilla gives wolf, bear, hyena, fox, raccoon, deer and gazelle the same -male/-female/-baby
+        // suffixes as livestock, so on its own the suffix only vouches for a modded animal.
+        if (entity.Code.Domain == "game") return false;
+        return path.EndsWith("-male") || path.EndsWith("-female") || path.EndsWith("-baby");
     }
 
     // Public stat methods
@@ -423,41 +489,32 @@ public static class VillagerHireRequirementChecker
         // Prior hardcoded 10 missed terraced fields and mountain villages.
         int yPad = Math.Min(village.Radius, 75);
         IBlockAccessor ba = api.World.BlockAccessor;
-        BlockPos tmp = new BlockPos(0);
-        BlockPos above = new BlockPos(0);
+        BlockPos above = new BlockPos(center.dimension);
         int total = 0;
         var cropCounts = new Dictionary<string, int>();
 
-        for (int x = center.X - r; x <= center.X + r; x++)
-        {
-            int dx = x - center.X;
-            for (int z = center.Z - r; z <= center.Z + r; z++)
-            {
-                int dz = z - center.Z;
-                if (dx * dx + dz * dz > r * r) continue;
-                for (int y = centerY - yPad; y <= centerY + yPad; y++)
-                {
-                    tmp.Set(x, y, z);
-                    Block b = ba.GetBlock(tmp);
-                    if (b?.Code?.Path?.Contains("farmland") != true) continue;
-                    total++;
+        // Farmland always has a block entity, and the block-by-block version read over 100 million
+        // blocks for a radius-500 village on every click of a farmer workstation.
+        List<BlockEntity> fields = LoadedBlockEntities.InBox(ba,
+            new BlockPos(center.X - r, centerY - yPad, center.Z - r, center.dimension),
+            new BlockPos(center.X + r, centerY + yPad, center.Z + r, center.dimension),
+            be => be.Block?.Code?.Path?.Contains("farmland") == true);
 
-                    above.Set(x, y + 1, z);
-                    Block cropBlock = ba.GetBlock(above);
-                    string cropPath = cropBlock?.Code?.Path;
-                    if (cropPath != null && cropPath.StartsWith("crop-"))
-                    {
-                        string[] parts = cropPath.Split('-');
-                        if (parts.Length >= 2 && parts[1].Length > 0)
-                        {
-                            string name = parts[1];
-                            name = char.ToUpper(name[0]) + name.Substring(1);
-                            cropCounts.TryGetValue(name, out int existing);
-                            cropCounts[name] = existing + 1;
-                        }
-                    }
-                }
-            }
+        foreach (BlockEntity field in fields)
+        {
+            int dx = field.Pos.X - center.X;
+            int dz = field.Pos.Z - center.Z;
+            if (dx * dx + dz * dz > r * r) continue;
+            total++;
+
+            above.Set(field.Pos.X, field.Pos.Y + 1, field.Pos.Z);
+            string cropPath = ba.GetBlock(above)?.Code?.Path;
+            if (cropPath == null || !cropPath.StartsWith("crop-")) continue;
+            string[] parts = cropPath.Split('-');
+            if (parts.Length < 2 || parts[1].Length == 0) continue;
+            string name = char.ToUpper(parts[1][0]) + parts[1].Substring(1);
+            cropCounts.TryGetValue(name, out int existing);
+            cropCounts[name] = existing + 1;
         }
 
         var keys = new List<string>(cropCounts.Keys);
@@ -484,17 +541,15 @@ public static class VillagerHireRequirementChecker
             HashSet<(int x, int z)> cells = GetPenCells(ws.Pos, api);
             if (cells.Count == 0) continue;
 
-            float pr = MaxPenRadius + 2f;
-            float ph = PenYScan + 14f;
+            float pr = Math.Max(CellSearchRadius(cells, ws.Pos), OwnedAnimalRadius);
+            float ph = Math.Max(PenYScan + 14f, OwnedAnimalYScan);
             Vec3d penCenter = new Vec3d(ws.Pos.X + 0.5, ws.Pos.Y + 0.5, ws.Pos.Z + 0.5);
             Entity[] penNearby = api.World.GetEntitiesAround(penCenter, pr, ph);
 
             foreach (Entity e in penNearby)
             {
                 if (!IsLivestockEntity(e)) continue;
-                BlockPos ePos = e.Pos.XYZ.AsBlockPos;
-                if (!cells.Contains((ePos.X, ePos.Z))) continue;
-                if (Math.Abs(ePos.Y - ws.Pos.Y) > PenYScan + 2) continue;
+                if (!CountsForPen(e, cells, ws.Pos)) continue;
                 if (!seenEntityIds.Add(e.EntityId)) continue;
 
                 total++;
@@ -533,6 +588,9 @@ public static class VillagerHireRequirementChecker
 
     // === Smith ===
 
+    // Unfinished anvil halves and clay anvil molds have "anvil" in their code too.
+    public static bool IsAnvil(Block block) => block is BlockAnvil || block?.EntityClass == "Anvil";
+
     private static string CheckSmith(BlockPos wsPos, Village village, ICoreAPI api)
     {
         Room room = GetRoom(wsPos, api);
@@ -545,7 +603,7 @@ public static class VillagerHireRequirementChecker
             if (IsVsWorkstation(b) && !IsWorkstationOfProfession(b, "smith"))
                 return "Smith room cannot contain workstations of other professions. Move other workstations out first.";
         }
-        if (!roomBlocks.Any(b => b.Code?.Path?.Contains("anvil") == true))
+        if (!roomBlocks.Any(IsAnvil))
             return "Smith room requires an anvil (place game:anvil-* inside the room).";
         if (!roomBlocks.Any(b => b.Code?.Path?.Contains("forge") == true))
             return "Smith room requires a forge (place game:forge inside the room).";
@@ -839,44 +897,6 @@ public static class VillagerHireRequirementChecker
             }
         }
         return counted.Count;
-    }
-
-    private static int CountBlocksInVillage(Village village, string codeFragment, IWorldAccessor world)
-    {
-        long now = world.ElapsedMilliseconds;
-        var key = (village.Id, codeFragment);
-        if (_countCache.TryGetValue(key, out CountEntry hit) && now - hit.Stamp < ScanCacheTtlMs)
-            return hit.Count;
-
-        BlockPos center = village.Pos;
-        int centerY = village.EffectiveCenterY();
-        int r = village.Radius;
-        // Y-pad scales with village radius capped at 75. Matches marketstall scan.
-        // Prior hardcoded 10 missed terraced fields and mountain villages.
-        int yPad = Math.Min(village.Radius, 75);
-        IBlockAccessor ba = world.BlockAccessor;
-        BlockPos tmp = new BlockPos(0);
-        int count = 0;
-
-        for (int x = center.X - r; x <= center.X + r; x++)
-        {
-            int dx = x - center.X;
-            for (int z = center.Z - r; z <= center.Z + r; z++)
-            {
-                int dz = z - center.Z;
-                if (dx * dx + dz * dz > r * r) continue;
-                for (int y = centerY - yPad; y <= centerY + yPad; y++)
-                {
-                    tmp.Set(x, y, z);
-                    Block b = ba.GetBlock(tmp);
-                    if (b?.Code?.Path?.Contains(codeFragment) == true)
-                        count++;
-                }
-            }
-        }
-
-        _countCache[key] = new CountEntry { Stamp = now, Count = count };
-        return count;
     }
 
     private static bool IsVsWorkstation(Block b)
@@ -1173,5 +1193,64 @@ public static class VillagerHireRequirementChecker
         if (!HasBlockNearby(wsPos, WoodworkerSawhorseRadius, "sawhorse", api.World))
             return Lang.Get("vsvillage:hire-requirement-woodworker", WoodworkerSawhorseRadius);
         return null;
+    }
+
+    // === Stonemason ===
+
+    private static string CheckStonemason(BlockPos wsPos, ICoreAPI api)
+    {
+        Room room = GetRoom(wsPos, api);
+        if (room == null)
+            return Lang.Get("vsvillage:hire-requirement-stonemason-room");
+
+        List<Block> roomBlocks = GetBlocksInRoom(room, api.World);
+        if (roomBlocks.Any(b => IsVsWorkstation(b) && !IsWorkstationOfProfession(b, "stonemason")))
+            return Lang.Get("vsvillage:hire-requirement-stonemason-shared");
+        if (!roomBlocks.Any(AiTaskVillagerStonemasonWork.IsBench))
+            return Lang.Get("vsvillage:hire-requirement-stonemason-bench");
+        if (!roomBlocks.Any(b => b.Code?.Path?.Contains("table") == true))
+            return Lang.Get("vsvillage:hire-requirement-stonemason-table");
+        if (!roomBlocks.Any(b => b.Code?.Path?.Contains("crate") == true))
+            return Lang.Get("vsvillage:hire-requirement-stonemason-crate");
+        if (!HasLightSource(roomBlocks))
+            return Lang.Get("vsvillage:hire-requirement-stonemason-light");
+
+        bool[] tools = ScanToolracks(room, api.World, "hammer-", "chisel-");
+        if (!tools[0])
+            return Lang.Get("vsvillage:hire-requirement-stonemason-hammer");
+        if (!tools[1])
+            return Lang.Get("vsvillage:hire-requirement-stonemason-chisel");
+        return null;
+    }
+
+    // found[i] is true when any tool rack in the room holds an item whose code starts with prefixes[i].
+    private static bool[] ScanToolracks(Room room, IWorldAccessor world, params string[] prefixes)
+    {
+        bool[] found = new bool[prefixes.Length];
+        IBlockAccessor ba = world.BlockAccessor;
+        Cuboidi loc = room.Location;
+        int x1 = loc.X1, x2 = Math.Min(loc.X2, x1 + RoomScanCap);
+        int y1 = loc.Y1, y2 = Math.Min(loc.Y2, y1 + RoomHeightCap);
+        int z1 = loc.Z1, z2 = Math.Min(loc.Z2, z1 + RoomScanCap);
+        BlockPos tmp = new BlockPos(0);
+        for (int i = x1; i <= x2; i++)
+            for (int j = y1; j <= y2; j++)
+                for (int k = z1; k <= z2; k++)
+                {
+                    tmp.Set(i, j, k);
+                    string path = ba.GetBlock(tmp)?.Code?.Path;
+                    if (string.IsNullOrEmpty(path)) continue;
+                    if (!path.Contains("toolrack") && !path.Contains("tool-rack")) continue;
+                    BlockEntityToolrack rack = ba.GetBlockEntity<BlockEntityToolrack>(tmp);
+                    if (rack?.inventory == null) continue;
+                    for (int s = 0; s < rack.inventory.Count; s++)
+                    {
+                        string itemPath = rack.inventory[s]?.Itemstack?.Collectible?.Code?.Path;
+                        if (string.IsNullOrEmpty(itemPath)) continue;
+                        for (int p = 0; p < prefixes.Length; p++)
+                            if (itemPath.StartsWith(prefixes[p])) found[p] = true;
+                    }
+                }
+        return found;
     }
 }

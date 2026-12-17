@@ -34,6 +34,8 @@ public class AiTaskVillagerBakerTendOven : AiTaskVillagerBakerBase
 
     // AiTaskGotoAndInteract overrides
 
+    public override bool CanEverRun => base.CanEverRun && IsBaker();
+
     protected override Vec3d GetTargetPos()
     {
         if (!IsBaker()) return null;
@@ -55,11 +57,11 @@ public class AiTaskVillagerBakerTendOven : AiTaskVillagerBakerBase
         return oven.Pos.ToVec3d().Add(0.5, 1.0, 0.5);
     }
 
-    protected override bool InteractionPossible()
+    protected override bool CanInteractFrom(Vec3d pos)
     {
         if (targetPos == null) return false;
-        double dx = entity.Pos.X - targetPos.X;
-        double dz = entity.Pos.Z - targetPos.Z;
+        double dx = pos.X - targetPos.X;
+        double dz = pos.Z - targetPos.Z;
         // 4.0 = 2 blocks horizontal. The prior 49.0 (7 blocks) let the baker
         // tend the oven from across the room.
         return dx * dx + dz * dz < 4.0;
@@ -157,7 +159,7 @@ public class AiTaskVillagerBakerTendOven : AiTaskVillagerBakerBase
     private void FillBarrelsInRoom(BlockPos ws)
     {
         Room room = null;
-        try { room = entity.World.Api.ModLoader.GetModSystem<RoomRegistry>()?.GetRoomForPosition(ws.UpCopy()); }
+        try { room = SystemCache<RoomRegistry>.Get(entity.World.Api)?.GetRoomForPosition(ws.UpCopy()); }
         catch { return; }
         if (room == null) return;
 

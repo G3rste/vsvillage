@@ -361,5 +361,11 @@
     "dialogue-mechbeforetimes": "Esta unidad no se creó para interactuar con otros Archivos que contendrían la información que usted busca. Estoy configurado en virtud del mecanismo de relojería que me impulsa a mirar hacia adelante... no hacia atrás. Si tengo dicha información, es limitada.",
     "management-recover-villagers": "Recuperar aldeanos",
     "management-recover-fixtures": "Recuperar accesorios",
-    "management-dismiss-mechhelper": "Despedir al encargado del acuerdo"
+    "management-dismiss-mechhelper": "Despedir al encargado del acuerdo",
+    "villager-death-by-entity":"{0} ({1}) murió a manos de {2}.",
+    "villager-death-fall":"{0} ({1}) murió tras una caída.",
+    "villager-death-drown":"{0} ({1}) se ahogó.",
+    "villager-death-void":"{0} ({1}) murió en el vacío.",
+    "villager-death-by-cause":"{0} ({1}) murió por {2}.",
+    "villager-death-unknown":"{0} ({1}) murió."
 }

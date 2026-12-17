@@ -156,7 +156,8 @@ public class ManagementGui : GuiDialog
 				.AddButton(Lang.Get("vsvillage:management-hire-baker"), () => hireVillager(capi, "baker"), ElementBounds.Fixed(220.0, 140.0, 200.0, 30.0))
 				.AddButton(Lang.Get("vsvillage:management-hire-builder"), () => hireVillager(capi, "builder"), ElementBounds.Fixed(0.0, 180.0, 200.0, 30.0))
 				.AddButton(Lang.Get("vsvillage:management-hire-angler"), () => hireVillager(capi, "angler"), ElementBounds.Fixed(220.0, 180.0, 200.0, 30.0))
-				.AddButton(Lang.Get("vsvillage:management-hire-woodworker"), () => hireVillager(capi, "woodworker"), ElementBounds.Fixed(0.0, 220.0, 200.0, 30.0));
+				.AddButton(Lang.Get("vsvillage:management-hire-woodworker"), () => hireVillager(capi, "woodworker"), ElementBounds.Fixed(0.0, 220.0, 200.0, 30.0))
+				.AddButton(Lang.Get("vsvillage:management-hire-stonemason"), () => hireVillager(capi, "stonemason"), ElementBounds.Fixed(220.0, 220.0, 200.0, 30.0));
 			break;
 		case 2:
 		{

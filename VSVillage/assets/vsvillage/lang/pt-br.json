@@ -392,5 +392,11 @@
     "dialogue-mechbeforetimes": "Esta unidade não foi criada para interagir com outros Arquivos que armazenariam as informações que você procura. Estou preparado em virtude do mecanismo que me faz olhar para frente... e não para trás. Se eu tiver essas informações, elas serão limitadas.",
     "management-recover-villagers": "Recuperar Aldeões",
     "management-recover-fixtures": "Recuperar luminárias",
-    "management-dismiss-mechhelper": "Dispensar o Guardião do Assentamento"
+    "management-dismiss-mechhelper": "Dispensar o Guardião do Assentamento",
+    "villager-death-by-entity":"{0} ({1}) foi morto por {2}.",
+    "villager-death-fall":"{0} ({1}) morreu após uma queda.",
+    "villager-death-drown":"{0} ({1}) se afogou.",
+    "villager-death-void":"{0} ({1}) morreu no vazio.",
+    "villager-death-by-cause":"{0} ({1}) morreu por {2}.",
+    "villager-death-unknown":"{0} ({1}) morreu."
 }

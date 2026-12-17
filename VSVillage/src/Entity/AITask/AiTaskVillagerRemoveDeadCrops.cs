@@ -34,6 +34,8 @@ public class AiTaskVillagerRemoveDeadCrops : AiTaskGotoAndInteract
 
     // AiTaskGotoAndInteract overrides
 
+    public override bool CanEverRun => base.CanEverRun && IsFarmer();
+
     protected override Vec3d GetTargetPos()
     {
         if (!IsFarmer()) return null;
@@ -47,7 +49,7 @@ public class AiTaskVillagerRemoveDeadCrops : AiTaskGotoAndInteract
         BlockPos best = null;
         double bestDistSq = double.MaxValue;
 
-        entity.Api.ModLoader.GetModSystem<POIRegistry>().WalkPois(
+        SystemCache<POIRegistry>.Get(entity.Api).WalkPois(
             searchAnchor,
             maxDistance,
             poi =>

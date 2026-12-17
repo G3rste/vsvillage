@@ -49,7 +49,7 @@ public class AiTaskMechHelperReturnToBase : AiTaskGotoAndInteract
 
     private BlockPos FindNearestMayorWorkstation()
     {
-        VillageManager vm = entity.World.Api.ModLoader.GetModSystem<VillageManager>();
+        VillageManager vm = SystemCache<VillageManager>.Get(entity.World.Api);
         if (vm == null) return null;
 
         Vec3d selfPos = entity.Pos.XYZ;

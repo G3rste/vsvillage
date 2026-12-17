@@ -22,6 +22,26 @@ public class VillageManager : ModSystem
 
 	private const int villagerHiringCost = 5;
 
+	// Statics outlive a singleplayer world, and their positions and timestamps mean nothing in the next one.
+	public override void Dispose()
+	{
+		base.Dispose();
+		if (Api?.Side != EnumAppSide.Server) return;
+		RouteMemory.Clear();
+		ThreatScan.Clear();
+		VillageTraffic.Clear();
+		VillagerRecovery.Clear();
+		VillageDiagnostics.Reset(0);
+		VillagerHireRequirementChecker.ClearCaches();
+		AiTaskVillagerMeleeAttack.VillageAlarms.Clear();
+		AiTaskVillagerMeleeAttack.VillageAlarmEngagers.Clear();
+		AiTaskVillagerAnglerFish.ClearStatics();
+		AiTaskVillagerCultivateCrops.ClearStatics();
+		AiTaskVillagerWaterFarmland.ClearStatics();
+		AiTaskVillagerFillTrough.ClearStatics();
+		StormDrillActive = false;
+	}
+
 	// When true, AiTaskVillagerStormShelter treats conditions as if
 	// a temporal storm is active regardless of the real stability system.
 	// Set via /vsvillage stormdrillstart and cleared by /vsvillage stormdrillend.
@@ -53,6 +73,7 @@ public class VillageManager : ModSystem
 		api.Event.SaveGameLoaded += delegate
 		{
 			LoadBackfilledClaims(api);
+			LoadGeneratedVillages(api);
 		};
 		// Subscribed unconditionally: VillageGenerator owns the config and starts after this
 		// ModSystem, so the opt-in is read inside the handler, not here.
@@ -60,6 +81,18 @@ public class VillageManager : ModSystem
 		{
 			ClaimGeneratedVillages(api, region);
 		};
+
+		// Lapsed reservations drop on read, so the sweep only exists to reclaim cells nobody asks
+		// about again. Slower than the lease itself on purpose; it is bookkeeping, not correctness.
+		api.World.RegisterGameTickListener(delegate
+		{
+			VillageTraffic.Sweep(api.World.ElapsedMilliseconds);
+		}, 5000);
+
+		// Testers are players, not admins, so the window is short enough that a brief session still
+		// produces several samples without anyone touching a command.
+		VillageDiagnostics.RegisterAutoDump(api, 120000);
+		RouteMemory.Register(api);
 	}
 
 	// Marks a claim as ours. LandClaim.OwnedByEntityId is persisted and copied by Clone but is
@@ -72,6 +105,12 @@ public class VillageManager : ModSystem
 	// Footprints the backfill has already claimed once. A footprint is never claimed twice, so an
 	// admin removing a claim by any means keeps it removed instead of it returning on region load.
 	private readonly HashSet<long> backfilledVillageClaims = new HashSet<long>();
+
+	private const string GeneratedVillagesKey = "vsvillage-generatedvillages";
+
+	// A block finds its village by position only among loaded ones. Without this, a village whose
+	// chunks first load after a restart is never loaded again and its beds belong to nobody.
+	private readonly Dictionary<string, GeneratedVillageEntry> generatedVillages = new Dictionary<string, GeneratedVillageEntry>();
 
 	// Worldgen village claims set AllowUseEveryone so players can walk in and trade, but vanilla
 	// only reads that flag in GetBlockingLandClaimant - TestPlayerAccess still reports Denied, so
@@ -187,6 +226,8 @@ public class VillageManager : ModSystem
 		return null;
 	}
 
+	internal static bool IsVillageClaim(LandClaim claim) => claim.OwnedByEntityId == VillageClaimTag;
+
 	private static long ClaimKey(int minX, int minZ)
 	{
 		return ((long)minX << 32) | (uint)minZ;
@@ -207,6 +248,130 @@ public class VillageManager : ModSystem
 			// removed could come back once. Loud, because that is the failure people notice.
 			sapi.Logger.Error("[VsVillage] Could not read backfilled village claims; a removed village claim may be re-added once. " + ex.Message);
 		}
+	}
+
+	private void LoadGeneratedVillages(ICoreServerAPI sapi)
+	{
+		generatedVillages.Clear();
+		try
+		{
+			var saved = sapi.WorldManager.SaveGame.GetData<List<GeneratedVillageEntry>>(GeneratedVillagesKey);
+			if (saved == null) return;
+			foreach (GeneratedVillageEntry entry in saved)
+				if (entry?.Id != null) generatedVillages[entry.Id] = entry;
+		}
+		catch (Exception ex)
+		{
+			sapi.Logger.Error("[VsVillage] Could not read the list of generated villages. " + ex.Message);
+		}
+	}
+
+	private void LoadGeneratedVillagesAt(BlockPos pos)
+	{
+		foreach (GeneratedVillageEntry entry in generatedVillages.Values)
+		{
+			if (entry.Covers(pos) && !Villages.ContainsKey(entry.Id)) GetVillage(entry.Id);
+		}
+	}
+
+	// On the bed, or beside it when something is built over it.
+	internal BlockPos FindStandingSpot(BlockPos bed)
+	{
+		BlockPos best = bed.UpCopy();
+		if (IsClear(best) && IsClear(best.UpCopy())) return best;
+
+		long bestDistance = long.MaxValue;
+		BlockPos found = null;
+		for (int dx = -3; dx <= 3; dx++)
+		{
+			for (int dz = -3; dz <= 3; dz++)
+			{
+				for (int dy = 0; dy <= 1; dy++)
+				{
+					long distance = dx * dx + dz * dz + dy;
+					if (distance >= bestDistance) continue;
+					BlockPos pos = bed.AddCopy(dx, dy, dz);
+					if (!IsClear(pos) || !IsClear(pos.UpCopy()) || IsClear(pos.DownCopy())) continue;
+					bestDistance = distance;
+					found = pos;
+				}
+			}
+		}
+		return found ?? best;
+	}
+
+	private bool IsClear(BlockPos pos)
+	{
+		Cuboidf[] boxes = Api.World.BlockAccessor.GetBlock(pos).GetCollisionBoxes(Api.World.BlockAccessor, pos);
+		return boxes == null || boxes.All(box => box.Y2 < 0.3f);
+	}
+
+	// Spawns the villager at the bed and records bed, workstation and village on both sides.
+	public void MoveIn(Entity entity, Village village, VillagerWorkstation station, VillagerBed bed)
+	{
+		BlockPos at = FindStandingSpot(bed.Pos);
+		entity.Pos.SetPos(at.X + 0.5, at.Y, at.Z + 0.5);
+		Api.World.SpawnEntity(entity);
+		bed.OwnerId = entity.EntityId;
+		station.OwnerId = entity.EntityId;
+		string name = entity.GetBehavior<EntityBehaviorNameTag>()?.DisplayName ?? "";
+		EntityBehaviorVillager behavior = entity.GetBehavior<EntityBehaviorVillager>();
+		if (behavior != null)
+		{
+			behavior.Bed = bed.Pos;
+			behavior.Workstation = station.Pos;
+			behavior.Village = village;
+			village.VillagerSaveData[entity.EntityId] = new VillagerData { Id = entity.EntityId, Profession = behavior.Profession, Name = name };
+		}
+		else
+		{
+			Api.Logger.Warning("Spawned villager entity " + entity.Code + " is missing EntityBehaviorVillager behavior");
+		}
+		// Update block entity owner names so GUI shows them immediately.
+		foreach (BlockPos pos in new[] { bed.Pos, station.Pos })
+		{
+			if (Api.World.BlockAccessor.GetBlockEntity(pos) is not BlockEntityVillagerPOI poi) continue;
+			poi.OwnerName = name;
+			poi.MarkDirty();
+		}
+	}
+
+	// Copies of the name live on blocks, villagers and the land claim. Unloaded ones correct
+	// themselves when their chunk loads.
+	internal void RenameVillage(ICoreServerAPI sapi, Village village, string name)
+	{
+		name = name?.Trim();
+		if (string.IsNullOrEmpty(name) || name == village.Name) return;
+		village.Name = name;
+
+		foreach (BlockPos pos in village.Workstations.Keys.Concat(village.Beds.Keys).Concat(village.Gatherplaces)
+			.Concat(village.Waypoints).Concat(village.GuardPosts.Keys).ToList())
+		{
+			if (sapi.World.BlockAccessor.GetBlockEntity(pos) is not BlockEntityVillagerPOI poi || poi.VillageId != village.Id) continue;
+			poi.VillageName = name;
+			poi.MarkDirty();
+		}
+		foreach (Entity entity in sapi.World.LoadedEntities.Values)
+		{
+			if (entity.GetBehavior<EntityBehaviorVillager>()?.VillageId != village.Id) continue;
+			entity.WatchedAttributes.SetString("villageName", name);
+			entity.WatchedAttributes.MarkPathDirty("villageName");
+		}
+
+		LandClaim claim = FindVillageClaim(sapi, village);
+		// Taken out and put back unchanged apart from its name, since that is what sends it to clients.
+		if (claim == null || !sapi.World.Claims.Remove(claim)) return;
+		claim.Description = name;
+		claim.LastKnownOwnerName = name;
+		sapi.World.Claims.Add(claim);
+	}
+
+	private static LandClaim FindVillageClaim(ICoreServerAPI sapi, Village village)
+	{
+		if (village?.ClaimStart == null || village.ClaimEnd == null) return null;
+		return FindVillageClaim(sapi,
+			Math.Min(village.ClaimStart.X, village.ClaimEnd.X), Math.Min(village.ClaimStart.Z, village.ClaimEnd.Z),
+			Math.Max(village.ClaimStart.X, village.ClaimEnd.X), Math.Max(village.ClaimStart.Z, village.ClaimEnd.Z));
 	}
 
 	private void RegisterAdminCommands(ICoreServerAPI api)
@@ -255,6 +420,42 @@ public class VillageManager : ModSystem
 				}
 				v.IsGatherActive = false;
 				return TextCommandResult.Success("Gather cleared for '" + v.Name + "'.");
+			})
+			.EndSubCommand();
+
+		root.BeginSubCommand("diag")
+			.WithDescription("Pathfinding and traffic counters since the last dump. Add 'reset' to zero them.")
+			.WithArgs(api.ChatCommands.Parsers.OptionalWord("reset"))
+			.HandleWith(args =>
+			{
+				long now = api.World.ElapsedMilliseconds;
+				string report = VillageDiagnostics.Report(now, VillageTraffic.ClaimCount);
+				api.Logger.Notification(report);
+				if ((args[0] as string) == "reset") VillageDiagnostics.Reset(now);
+				return TextCommandResult.Success(report);
+			})
+			.EndSubCommand();
+
+		root.BeginSubCommand("graph")
+			.WithDescription("Waypoint graph state for the nearest village: nodes, edges and stored legs.")
+			.RequiresPlayer()
+			.HandleWith(args =>
+			{
+				Village v = GetVillageAtPlayer(args.Caller.Player as IServerPlayer);
+				if (v == null) return TextCommandResult.Error("Not within any village radius.");
+				return TextCommandResult.Success(v.DescribeWaypointGraph());
+			})
+			.EndSubCommand();
+
+		root.BeginSubCommand("regraph")
+			.WithDescription("Rebuild the nearest village's waypoint graph. Nodes need loaded chunks, so the graph built at startup can be thin.")
+			.RequiresPlayer()
+			.HandleWith(args =>
+			{
+				Village v = GetVillageAtPlayer(args.Caller.Player as IServerPlayer);
+				if (v == null) return TextCommandResult.Error("Not within any village radius.");
+				v.BuildWaypointGraph();
+				return TextCommandResult.Success("Rebuilt. " + v.DescribeWaypointGraph());
 			})
 			.EndSubCommand();
 
@@ -363,6 +564,7 @@ public class VillageManager : ModSystem
 			{
 				if (beh?.entity == null || !beh.entity.Alive) continue;
 				beh.entity.TeleportTo(centre);
+				VillageDiagnostics.RecordTeleport("admin-gather");
 			}
 		}
 
@@ -428,6 +630,9 @@ public class VillageManager : ModSystem
 		api.Event.OnTestBlockAccess += OnTestBlockAccess;
 	}
 
+	private readonly ConcurrentDictionary<string, long> missingVillages = new ConcurrentDictionary<string, long>();
+	private const long MissingVillageRetryMs = 60_000L;
+
 	public Village GetVillage(string id)
 	{
 		if (string.IsNullOrEmpty(id))
@@ -436,6 +641,9 @@ public class VillageManager : ModSystem
 		}
 		if (!Villages.TryGetValue(id, out var value) && Api is ICoreServerAPI coreServerAPI)
 		{
+			// Orphaned villagers ask for their dead village many times a second, and each miss read the save.
+			long nowMs = coreServerAPI.World.ElapsedMilliseconds;
+			if (missingVillages.TryGetValue(id, out long missedAtMs) && nowMs - missedAtMs < MissingVillageRetryMs) return null;
 			// Hoisted out of the try so the catch can include the byte length in
 			// its diagnostic - knowing if SaveGame.GetData even returned bytes is
 			// half the battle when the deserializer throws.
@@ -467,12 +675,16 @@ public class VillageManager : ModSystem
 				Api.Logger.Error(ex);
 				value = null;
 			}
+			if (value == null) missingVillages[id] = nowMs;
+			else missingVillages.TryRemove(id, out _);
 		}
 		return value;
 	}
 
 	public Village GetVillage(BlockPos pos)
 	{
+		if (Api is ICoreServerAPI) LoadGeneratedVillagesAt(pos);
+		Village inRadius = null;
 		// Axis-aligned box to match IsWithinVillageRadius and other village-registration checks.
 		foreach (Village value in Villages.Values)
 		{
@@ -481,16 +693,25 @@ public class VillageManager : ModSystem
 			int dz = value.Pos.Z - pos.Z;
 			if (Math.Abs(dx) <= value.Radius && Math.Abs(dz) <= value.Radius)
 			{
-				return value;
+				// A generated village's radius reaches well past its buildings, into its neighbour's.
+				if (value.FootprintContains(pos.X, pos.Z, 0)) return value;
+				inRadius ??= value;
 			}
 		}
-		return null;
+		return inRadius;
 	}
 
 	private void OnSave(ICoreServerAPI sapi)
 	{
 		sapi.WorldManager.SaveGame.StoreData(BackfilledClaimsKey,
 			new VillageClaimState { ClaimedFootprints = backfilledVillageClaims.ToList() });
+
+		foreach (Village village in Villages.Values)
+		{
+			if (village.Pos == null || (village.ClaimStart == null && string.IsNullOrEmpty(village.TypeCode))) continue;
+			generatedVillages[village.Id] = new GeneratedVillageEntry { Id = village.Id, X = village.Pos.X, Z = village.Pos.Z, Radius = village.Radius };
+		}
+		sapi.WorldManager.SaveGame.StoreData(GeneratedVillagesKey, generatedVillages.Values.ToList());
 
 		foreach (Village value in Villages.Values)
 		{
@@ -508,6 +729,7 @@ public class VillageManager : ModSystem
 	public void RemoveVillage(string id)
 	{
 		if (!Villages.TryRemove(id, out Village village)) return;
+		generatedVillages.Remove(id);
 		if (Api is ICoreServerAPI sapi)
 		{
 			UnregisterVillageClaim(sapi, village);
@@ -708,7 +930,7 @@ public class VillageManager : ModSystem
 			Village village2 = GetVillage(message.Id);
 			if (village2 == null) { Api.Logger.Error("[VsVillage] changeStats: village '" + message.Id + "' not found."); break; }
 			village2.Radius = ClampRadius(message.Radius);
-			village2.Name = message.Name;
+			RenameVillage(api, village2, message.Name);
 			break;
 		}
 		case EnumVillageManagementOperation.dismissMechhelper:
@@ -760,8 +982,6 @@ public class VillageManager : ModSystem
 			{
 				EntityBehaviorVillager bv = e.GetBehavior<EntityBehaviorVillager>();
 				if (bv == null) return false;
-				// Only touch vsvillage entities - don't grab other mods' villagers.
-				if (e.Code?.Domain != "vsvillage") return false;
 				// Skip villagers already registered to this village.
 				if (bv.VillageId == rv.Id) return false;
 				string vid = bv.VillageId;
@@ -802,33 +1022,30 @@ public class VillageManager : ModSystem
 			int r = rfv.Radius;
 			int cy = rfv.EffectiveCenterY();
 			int dim = rfv.Pos.dimension;
-			IBlockAccessor ba = api.World.BlockAccessor;
-			BlockPos minPos = new BlockPos(rfv.Pos.X - r, cy - r, rfv.Pos.Z - r, dim);
-			BlockPos maxPos = new BlockPos(rfv.Pos.X + r, cy + r, rfv.Pos.Z + r, dim);
-			BlockPos tmp = new BlockPos(0, 0, 0, dim);
+			List<BlockEntity> found = LoadedBlockEntities.InBox(api.World.BlockAccessor,
+				new BlockPos(rfv.Pos.X - r, cy - r, rfv.Pos.Z - r, dim),
+				new BlockPos(rfv.Pos.X + r, cy + r, rfv.Pos.Z + r, dim),
+				be => be is BlockEntityVillagerPOI);
 
-			ba.WalkBlocks(minPos, maxPos, (block, x, y, z) =>
+			foreach (BlockEntityVillagerPOI poi in found)
 			{
-				tmp.Set(x, y, z);
-				BlockEntity be = ba.GetBlockEntity(tmp);
-				if (!(be is BlockEntityVillagerPOI poi)) return;
-
-				bool inData = (poi is BlockEntityVillagerWorkstation && rfv.Workstations.ContainsKey(tmp))
-					|| (poi is BlockEntityVillagerBed && rfv.Beds.ContainsKey(tmp))
-					|| (poi is BlockEntityVillagerBrazier && rfv.Gatherplaces.Contains(tmp))
-					|| (poi is BlockEntityVillagerWaypoint && rfv.Waypoints.Contains(tmp));
-				if (inData) return;
+				BlockPos poiPos = poi.Pos;
+				bool inData = (poi is BlockEntityVillagerWorkstation && rfv.Workstations.ContainsKey(poiPos))
+					|| (poi is BlockEntityVillagerBed && rfv.Beds.ContainsKey(poiPos))
+					|| (poi is BlockEntityVillagerBrazier && rfv.Gatherplaces.Contains(poiPos))
+					|| (poi is BlockEntityVillagerWaypoint && rfv.Waypoints.Contains(poiPos));
+				if (inData) continue;
 
 				// Belongs to a different valid village - leave it alone.
-				if (!string.IsNullOrEmpty(poi.VillageId) && poi.VillageId != rfv.Id && GetVillage(poi.VillageId) != null) return;
+				if (!string.IsNullOrEmpty(poi.VillageId) && poi.VillageId != rfv.Id && GetVillage(poi.VillageId) != null) continue;
 
 				poi.VillageId = rfv.Id;
 				poi.VillageName = rfv.Name;
 				poi.AddToVillage(rfv);
 				poi.MarkDirty();
 				recovered++;
-				Api.Logger.Notification("[VsVillage] recoverFixtures: re-registered " + be.GetType().Name + " at " + tmp + " into '" + rfv.Name + "'.");
-			});
+				Api.Logger.Notification("[VsVillage] recoverFixtures: re-registered " + poi.GetType().Name + " at " + poiPos + " into '" + rfv.Name + "'.");
+			}
 
 			// Prune completely empty orphan villages left behind when a mayor block
 			// was broken without using the GUI destroy operation.
@@ -1011,8 +1228,13 @@ public class VillageManager : ModSystem
 				// what stops the same guard being booked onto both day and night.
 				foreach (VillagerGuardPost other in v.GuardPosts.Values)
 				{
-					if (other.DayOwnerId == newOwnerId) other.DayOwnerId = -1L;
-					if (other.NightOwnerId == newOwnerId) other.NightOwnerId = -1L;
+					bool freed = false;
+					if (other.DayOwnerId == newOwnerId) { other.DayOwnerId = -1L; freed = true; }
+					if (other.NightOwnerId == newOwnerId) { other.NightOwnerId = -1L; freed = true; }
+					// The vacated post keeps its own copy of the watches and would otherwise re-seed the
+					// stale owner back into the village on its next registration.
+					if (freed && other.Pos != null)
+						api.World.BlockAccessor.GetBlockEntity<BlockEntityVillagerGuardPost>(other.Pos)?.SyncFromVillage(other);
 				}
 
 				EntityBehaviorVillager newBeh = Api.World.GetEntityById(newOwnerId)?.GetBehavior<EntityBehaviorVillager>();
@@ -1026,7 +1248,7 @@ public class VillageManager : ModSystem
 			post.SetOwnerFor(shift, newOwnerId);
 
 			BlockEntityVillagerGuardPost postEntity = api.World.BlockAccessor.GetBlockEntity<BlockEntityVillagerGuardPost>(postPos);
-			postEntity?.MarkDirty();
+			postEntity?.SyncFromVillage(post);
 
 			Api.Logger.Debug("[VsVillage] Guard post at " + postPos + " in '" + v.Name + "' " + shift + " watch assigned to entity " + newOwnerId + ".");
 			break;
@@ -1256,35 +1478,7 @@ public class VillageManager : ModSystem
 								return dx * dx + dy * dy + dz * dz;
 							})
 							.First();
-						entity.Pos.X = villagerBed.Pos.X + 0.5;
-						entity.Pos.Y = villagerBed.Pos.Y + 1;
-						entity.Pos.Z = villagerBed.Pos.Z + 0.5;
-						serverWorldAccessor.SpawnEntity(entity);
-						villagerBed.OwnerId = entity.EntityId;
-						targetWorkstation.OwnerId = entity.EntityId;
-						EntityBehaviorVillager behavior = entity.GetBehavior<EntityBehaviorVillager>();
-						if (behavior != null)
-						{
-							behavior.Bed = villagerBed.Pos;
-							behavior.Workstation = targetWorkstation.Pos;
-							behavior.Village = village;
-							village.VillagerSaveData[entity.EntityId] = new VillagerData
-							{
-								Id = entity.EntityId,
-								Profession = behavior.Profession,
-								Name = entity.GetBehavior<EntityBehaviorNameTag>()?.DisplayName ?? ""
-							};
-						}
-						else
-						{
-							Api.Logger.Warning("Spawned villager entity " + text2 + " is missing EntityBehaviorVillager behavior");
-						}
-						// Update block entity owner names so GUI shows them immediately.
-						string hiredName = entity.GetBehavior<EntityBehaviorNameTag>()?.DisplayName ?? "";
-						BlockEntityVillagerBed bedEntity = Api.World.BlockAccessor.GetBlockEntity<BlockEntityVillagerBed>(villagerBed.Pos);
-						if (bedEntity != null) { bedEntity.OwnerName = hiredName; bedEntity.MarkDirty(); }
-						BlockEntityVillagerWorkstation wsEntity2 = Api.World.BlockAccessor.GetBlockEntity<BlockEntityVillagerWorkstation>(targetWorkstation.Pos);
-						if (wsEntity2 != null) { wsEntity2.OwnerName = hiredName; wsEntity2.MarkDirty(); }
+						MoveIn(entity, village, targetWorkstation, villagerBed);
 						fromPlayer.Entity.World.PlaySoundFor(new AssetLocation("sounds/effect/cashregister"), fromPlayer, randomizePitch: false, 32f, 0.25f);
 						num2 = 0;
 						foreach (IInventory value2 in fromPlayer.InventoryManager.Inventories.Values)
@@ -1319,6 +1513,17 @@ public class VillageManager : ModSystem
 		}
 		return result;
 	}
+}
+
+[ProtoContract]
+public class GeneratedVillageEntry
+{
+	[ProtoMember(1)] public string Id;
+	[ProtoMember(2)] public int X;
+	[ProtoMember(3)] public int Z;
+	[ProtoMember(4)] public int Radius;
+
+	public bool Covers(BlockPos pos) => Math.Abs(X - pos.X) <= Radius && Math.Abs(Z - pos.Z) <= Radius;
 }
 
 [ProtoContract]

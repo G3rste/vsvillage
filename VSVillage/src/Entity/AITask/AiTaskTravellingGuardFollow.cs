@@ -38,10 +38,12 @@ public class AiTaskTravellingGuardFollow : AiTaskBase
 
 	private long _lastRepathTime;
 
+	private readonly RouteBackoff _routeBackoff = new RouteBackoff();
+
 	public AiTaskTravellingGuardFollow(EntityAgent entity, JsonObject taskConfig, JsonObject aiConfig)
 		: base(entity, taskConfig, aiConfig)
 	{
-		_pathfinder = new VillagerAStarNew(entity.World.GetCachingBlockAccessor(synchronize: false, relight: false), entity.World, entity);
+		_pathfinder = VillagerAStarNew.For(entity);
 	}
 
 	public override bool ShouldExecute()
@@ -60,6 +62,8 @@ public class AiTaskTravellingGuardFollow : AiTaskBase
 		{
 			return false;
 		}
+		// The trader keeps moving, so a short cap: the way is often open again a few steps later.
+		if (_routeBackoff.Waiting(entity.World.ElapsedMilliseconds, entity.Pos.AsBlockPos, null, RouteBackoff.UrgentCapMs)) return false;
 		return cooldownUntilMs <= entity.World.ElapsedMilliseconds;
 	}
 
@@ -171,10 +175,12 @@ public class AiTaskTravellingGuardFollow : AiTaskBase
 		if (_path == null || _path.Count == 0)
 		{
 			entity.World.Logger.Debug($"[TG:{entity.EntityId}] GuardFollow: no path to trader.");
+			_routeBackoff.Fail(entity.World.ElapsedMilliseconds, RouteBackoff.UrgentCapMs);
 			_stuck = true;
 		}
 		else
 		{
+			_routeBackoff.Reset();
 			_target = behindPos;
 			_pathIdx = 0;
 			_stuck = false;

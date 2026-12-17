@@ -11,7 +11,7 @@ namespace VsVillage;
 // Anglers leave their workstation in the morning, sit on a fishingspot block (or, failing that,
 // any shoreline inside the village boundary) and fish until their morning window ends.
 // They then walk back to the workstation so the regular work-idle task can take over.
-public class AiTaskVillagerAnglerFish : AiTaskBase
+public class AiTaskVillagerAnglerFish : AiTaskBase, IVillagerTask
 {
     private enum Phase
     {
@@ -20,8 +20,13 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
         GoHome
     }
 
-    private const double ArrivalDistanceSq = 2.25;
+    private const double ArrivalDistanceSq = 0.64;
     private const string SitAnimationCode = "sitedgefish";
+    private const int ExplicitSpotSearchRadius = 30;
+    private const long UnreachableSpotCooldownMs = 120_000L;
+    private const int LongRouteThresholdSq = 24 * 24;
+    private const int InitialSearchDepth = 6000;
+    private const int RepathSearchDepth = 3000;
 
     private readonly float moveSpeed;
     private readonly int pathfindNodes;
@@ -47,8 +52,11 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
     private long cacheExpiresMs = -1L;
     private long lastFailureLogMs = -1L;
     private string lastFailureReason;
+    private readonly RouteBackoff routeBackoff = new RouteBackoff();
+    private long nextSpotValidationMs;
     private bool isFallbackSpot;
-    private static readonly HashSet<BlockPos> ReservedSpots = new HashSet<BlockPos>();
+    private static readonly Dictionary<BlockPos, long> ReservedSpots = new Dictionary<BlockPos, long>();
+    private readonly Dictionary<BlockPos, long> unreachableSpotsUntil = new Dictionary<BlockPos, long>();
 
     public AiTaskVillagerAnglerFish(EntityAgent entity, JsonObject taskConfig, JsonObject aiConfig)
         : base(entity, taskConfig, aiConfig)
@@ -57,13 +65,16 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
         pathfindNodes = taskConfig["pathfindNodes"].AsInt(9000);
         villageBoundaryPadding = taskConfig["villageBoundaryPadding"].AsInt(2);
         spotCacheMs = taskConfig["spotCacheSeconds"].AsInt(120) * 1000L;
-        pathfinder = new VillagerAStarNew(entity.World.GetCachingBlockAccessor(synchronize: false, relight: false), entity.World, entity);
+        pathfinder = VillagerAStarNew.For(entity);
     }
+
+    public bool CanEverRun => IsAngler();
 
     public override bool ShouldExecute()
     {
         if (!IsAngler()) return false;
         if (!IntervalUtil.matchesCurrentTime(duringDayTimeFrames, entity.World)) return false;
+        if (routeBackoff.Waiting(entity.World.ElapsedMilliseconds, entity.Pos.AsBlockPos)) return false;
 
         long currentDay = (long)Math.Floor(entity.World.Calendar.TotalDays);
         if (currentDay == lastCompletedDay) return false;
@@ -93,7 +104,7 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
             return false;
         }
 
-        if (!TryReserveSpot(fishingSpotBlock))
+        if (IsReservedByOther(fishingSpotBlock))
         {
             cachedSpot = null;
             cacheExpiresMs = -1L;
@@ -109,6 +120,8 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
     public override void StartExecute()
     {
         base.StartExecute();
+        // Not in ShouldExecute: a trip vetoed afterwards (someone talking to them) never reaches FinishExecute.
+        ReserveSpot(fishingSpotBlock);
         phase = Phase.GoToFishingSpot;
         StopFishingAnimation();
         BuildPathToTarget(targetPos);
@@ -122,7 +135,7 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
             return;
         }
 
-        if (!stuck && targetPos != null && entity.Pos.SquareDistanceTo(targetPos) <= ArrivalDistanceSq)
+        if (!stuck && HasReachedTarget())
         {
             BeginFishing();
         }
@@ -132,6 +145,11 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
     {
         if (phase == Phase.GoToFishingSpot)
         {
+            if (!IntervalUtil.matchesCurrentTime(duringDayTimeFrames, entity.World))
+            {
+                BeginGoHome();
+                return true;
+            }
             if (!ContinuePathing()) return false;
             if (HasReachedTarget())
             {
@@ -148,6 +166,29 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
                 return true;
             }
 
+            // A push, another task, or a removed platform must not leave a fishing pose on a road.
+            if (!HasReachedTarget())
+            {
+                StopFishingAnimation();
+                phase = Phase.GoToFishingSpot;
+                BuildPathToTarget(targetPos);
+                return !stuck;
+            }
+            long now = entity.World.ElapsedMilliseconds;
+            if (now >= nextSpotValidationMs)
+            {
+                nextSpotValidationMs = now + 1000;
+                IBlockAccessor ba = entity.World.BlockAccessor;
+                bool valid = fishingSpotBlock != null && (isFallbackSpot
+                    ? IsStandableSpot(fishingSpotBlock, ba) && FishingSpotHasWaterEdge(fishingSpotBlock, ba)
+                    : IsUsableExplicitFishingSpot(fishingSpotBlock, ba));
+                if (!valid)
+                {
+                    StopFishingAnimation();
+                    FailRoute();
+                    return false;
+                }
+            }
             entity.Controls.WalkVector.Set(0.0, 0.0, 0.0);
             entity.Controls.StopAllMovement();
             entity.Pos.Motion.Set(0.0, 0.0, 0.0);
@@ -196,8 +237,13 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
             // Cache MISSES too. The scan is village.Radius squared times 7 block reads and runs on
             // every ShouldExecute tick, so an angler with no reachable spot was pinning the server.
             if (cachedSpot == null) return null;
-            if (cachedSpot.IsStillValid(village, villageBoundaryPadding)
-                && !IsSpotOccupied(cachedSpot.StandPos, isFallbackSpot) && !ReservedSpots.Contains(cachedSpot.StandPos))
+            bool stillValid = isFallbackSpot
+                ? cachedSpot.IsStillValid(village, villageBoundaryPadding)
+                    && IsStandableSpot(cachedSpot.StandPos, entity.World.BlockAccessor)
+                    && FishingSpotHasWaterEdge(cachedSpot.StandPos, entity.World.BlockAccessor)
+                : IsUsableExplicitFishingSpot(cachedSpot.StandPos, entity.World.BlockAccessor);
+            if (stillValid && !IsTemporarilyUnreachable(cachedSpot.StandPos, now)
+                && !IsSpotOccupied(cachedSpot.StandPos, isFallbackSpot) && !IsReservedByOther(cachedSpot.StandPos))
                 return cachedSpot;
         }
 
@@ -223,41 +269,83 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
     private FishingSpot FindNearestFishingSpot(Village village)
     {
         IBlockAccessor ba = entity.World.BlockAccessor;
-        int searchRadius = Math.Max(village.Radius, 4);
-        int centerY = village.EffectiveCenterY();
         BlockPos best = null;
         double bestSq = double.MaxValue;
-        BlockPos tmp = new BlockPos(0);
+        BlockPos tmp = new BlockPos(workstationPos.dimension);
+        long now = entity.World.ElapsedMilliseconds;
 
-        for (int dx = -searchRadius; dx <= searchRadius; dx++)
+        // Match the hiring rule: a player-placed spot belongs to this angler when it is within
+        // 30 blocks of the assigned workstation and has water beside or directly below its edge.
+        if (!explicitScan.Fresh(now, workstationPos))
         {
-            for (int dz = -searchRadius; dz <= searchRadius; dz++)
+            List<BlockPos> found = explicitScan.Restart(now, workstationPos);
+            for (int dx = -ExplicitSpotSearchRadius; dx <= ExplicitSpotSearchRadius; dx++)
+            for (int dz = -ExplicitSpotSearchRadius; dz <= ExplicitSpotSearchRadius; dz++)
             {
-                int sq = dx * dx + dz * dz;
-                if (sq > searchRadius * searchRadius) continue;
+                if (dx * dx + dz * dz > ExplicitSpotSearchRadius * ExplicitSpotSearchRadius) continue;
                 for (int dy = -3; dy <= 3; dy++)
                 {
-                    tmp.Set(village.Pos.X + dx, centerY + dy, village.Pos.Z + dz);
-                    Block b = ba.GetBlock(tmp);
-                    if (b?.Code?.Path == null) continue;
-                    if (!b.Code.Path.Contains("fishingspot")) continue;
-                    if (IsSpotOccupied(tmp, fallback: false)) continue;
-                    if (ReservedSpots.Contains(tmp)) continue;
-                    double dsq = sq + dy * dy;
-                    if (dsq < bestSq)
-                    {
-                        bestSq = dsq;
-                        best = tmp.Copy();
-                    }
+                    tmp.Set(workstationPos.X + dx, workstationPos.Y + dy, workstationPos.Z + dz);
+                    if (IsFishingSpotBlock(tmp, ba)) found.Add(tmp.Copy());
                 }
             }
         }
 
+        foreach (BlockPos spot in explicitScan.Spots)
+        {
+            double dsq = DistSqToWork(spot);
+            if (dsq >= bestSq || !IsUsableExplicitFishingSpot(spot, ba)) continue;
+            if (IsSpotOccupied(spot, fallback: false)) continue;
+            if (IsReservedByOther(spot)) continue;
+            if (IsTemporarilyUnreachable(spot, now)) continue;
+            bestSq = dsq;
+            best = spot;
+        }
+
         if (best == null) return null;
 
-        Vec3d sitPos = best.ToVec3d().Add(0.5, 0.0, 0.5);
+        Vec3d sitPos = best.ToVec3d().Add(0.5, FishingPlatformHeight(best, ba), 0.5);
         float yaw = GetYawFromFishingSpotBlock(best, ba);
         return new FishingSpot(best, sitPos, yaw);
+    }
+
+    private static double FishingPlatformHeight(BlockPos pos, IBlockAccessor ba)
+    {
+        double top = 0;
+        Cuboidf[] boxes = ba.GetBlock(pos).GetCollisionBoxes(ba, pos);
+        if (boxes != null)
+            foreach (Cuboidf box in boxes) top = Math.Max(top, box.Y2);
+        return top;
+    }
+
+    private static bool IsUsableExplicitFishingSpot(BlockPos pos, IBlockAccessor ba)
+    {
+        return IsFishingSpotBlock(pos, ba) && FishingSpotHasWaterEdge(pos, ba);
+    }
+
+    private static bool IsFishingSpotBlock(BlockPos pos, IBlockAccessor ba)
+        => ba.GetBlock(pos)?.Code?.Path?.Contains("fishingspot") == true;
+
+    private readonly ScanCache explicitScan = new ScanCache();
+    private readonly ScanCache shoreScan = new ScanCache();
+
+    private double DistSqToWork(BlockPos pos)
+    {
+        int dx = pos.X - workstationPos.X, dy = pos.Y - workstationPos.Y, dz = pos.Z - workstationPos.Z;
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    private static bool FishingSpotHasWaterEdge(BlockPos spotPos, IBlockAccessor ba)
+    {
+        BlockPos probe = new BlockPos(spotPos.dimension);
+        foreach (BlockFacing facing in BlockFacing.HORIZONTALS)
+        {
+            probe.Set(spotPos.X + facing.Normali.X, spotPos.Y, spotPos.Z + facing.Normali.Z);
+            if (IsWaterAtAnyLayer(ba, probe)) return true;
+            probe.Set(spotPos.X + facing.Normali.X, spotPos.Y - 1, spotPos.Z + facing.Normali.Z);
+            if (IsWaterAtAnyLayer(ba, probe)) return true;
+        }
+        return false;
     }
 
     // Fallback: no fishingspot block placed. Find solid ground adjacent to water inside the
@@ -265,41 +353,44 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
     private FishingSpot FindWaterEdgeFishingSpot(Village village)
     {
         IBlockAccessor ba = entity.World.BlockAccessor;
-        int searchRadius = Math.Max(village.Radius, 4);
-        int centerY = village.EffectiveCenterY();
+        // Hiring searches water within 70 blocks of the workstation; village size must not multiply this scan.
+        const int searchRadius = 70;
+        long now = entity.World.ElapsedMilliseconds;
         BlockPos bestStandPos = null;
         double bestSq = double.MaxValue;
-        BlockPos tmp = new BlockPos(0);
-        BlockPos neighborTmp = new BlockPos(0);
 
-        for (int dx = -searchRadius; dx <= searchRadius; dx++)
+        if (!shoreScan.Fresh(now, workstationPos))
         {
+            List<BlockPos> found = shoreScan.Restart(now, workstationPos);
+            HashSet<BlockPos> seen = new HashSet<BlockPos>();
+            BlockPos tmp = new BlockPos(workstationPos.dimension);
+            for (int dx = -searchRadius; dx <= searchRadius; dx++)
             for (int dz = -searchRadius; dz <= searchRadius; dz++)
             {
-                int sq = dx * dx + dz * dz;
-                if (sq > searchRadius * searchRadius) continue;
+                if (dx * dx + dz * dz > searchRadius * searchRadius) continue;
                 for (int dy = -3; dy <= 3; dy++)
                 {
-                    tmp.Set(village.Pos.X + dx, centerY + dy, village.Pos.Z + dz);
+                    tmp.Set(workstationPos.X + dx, workstationPos.Y + dy, workstationPos.Z + dz);
                     if (!IsWaterAtAnyLayer(ba, tmp)) continue;
-
                     foreach (BlockFacing facing in BlockFacing.HORIZONTALS)
                     {
-                        neighborTmp.Set(tmp.X + facing.Normali.X, tmp.Y, tmp.Z + facing.Normali.Z);
-                        if (!IsWithinVillageBoundary(neighborTmp, village)) continue;
-                        if (!IsStandableSpot(neighborTmp, ba)) continue;
-                        if (IsSpotOccupied(neighborTmp, fallback: true)) continue;
-                        if (ReservedSpots.Contains(neighborTmp)) continue;
-
-                        double dsq = sq + dy * dy;
-                        if (dsq < bestSq)
-                        {
-                            bestSq = dsq;
-                            bestStandPos = neighborTmp.Copy();
-                        }
+                        BlockPos edge = tmp.AddCopy(facing);
+                        if (!seen.Contains(edge) && IsStandableSpot(edge, ba) && seen.Add(edge)) found.Add(edge);
                     }
                 }
             }
+        }
+
+        foreach (BlockPos edge in shoreScan.Spots)
+        {
+            double dsq = DistSqToWork(edge);
+            if (dsq >= bestSq || !IsWithinVillageBoundary(edge, village)) continue;
+            if (!IsStandableSpot(edge, ba) || !FishingSpotHasWaterEdge(edge, ba)) continue;
+            if (IsSpotOccupied(edge, fallback: true)) continue;
+            if (IsReservedByOther(edge)) continue;
+            if (IsTemporarilyUnreachable(edge, now)) continue;
+            bestSq = dsq;
+            bestStandPos = edge;
         }
 
         if (bestStandPos == null) return null;
@@ -322,7 +413,7 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
     // water lives in the fluid layer and can be hidden by a non-empty solid layer.
     private static float GetYawFromFishingSpotBlock(BlockPos pos, IBlockAccessor ba)
     {
-        BlockPos probe = new BlockPos(0);
+        BlockPos probe = new BlockPos(pos.dimension);
 
         foreach (BlockFacing facing in BlockFacing.HORIZONTALS)
         {
@@ -412,33 +503,33 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
         Block below = ba.GetBlock(pos.DownCopy());
         bool footClear = foot.CollisionBoxes == null || foot.CollisionBoxes.Length == 0;
         bool headClear = head.CollisionBoxes == null || head.CollisionBoxes.Length == 0;
-        bool grounded  = below.Id != 0;
+        bool grounded  = below.CollisionBoxes != null && below.CollisionBoxes.Length > 0;
         return footClear && headClear && grounded;
     }
 
-    private static bool TryReserveSpot(BlockPos pos)
+    private bool IsReservedByOther(BlockPos pos)
     {
-        if (pos == null) return false;
-        lock (ReservedSpots)
-        {
-            if (ReservedSpots.Contains(pos)) return false;
-            ReservedSpots.Add(pos);
-            return true;
-        }
+        lock (ReservedSpots) return ReservedSpots.TryGetValue(pos, out long owner) && owner != entity.EntityId;
     }
 
-    private static void UnreserveSpot(BlockPos pos)
+    private void ReserveSpot(BlockPos pos)
+    {
+        if (pos == null) return;
+        lock (ReservedSpots) ReservedSpots[pos.Copy()] = entity.EntityId;
+    }
+
+    private void UnreserveSpot(BlockPos pos)
     {
         if (pos == null) return;
         lock (ReservedSpots)
         {
-            ReservedSpots.Remove(pos);
+            if (ReservedSpots.TryGetValue(pos, out long owner) && owner == entity.EntityId) ReservedSpots.Remove(pos);
         }
     }
 
     private bool IsSpotOccupied(BlockPos spotPos, bool fallback)
     {
-        double sitY = spotPos.Y + (fallback ? 1.0 : 0.7);
+        double sitY = spotPos.Y + (fallback ? 0.0 : FishingPlatformHeight(spotPos, entity.World.BlockAccessor));
         Vec3d center = new Vec3d(spotPos.X + 0.5, sitY, spotPos.Z + 0.5);
         Entity[] nearby = entity.World.GetEntitiesAround(center, 0.8f, 0.8f, e =>
             e is EntityVillager && e.EntityId != entity.EntityId);
@@ -453,13 +544,9 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
         entity.Pos.Motion.Set(0.0, 0.0, 0.0);
         if (animMeta != null) entity.AnimManager.StopAnimation(animMeta.Code);
 
-        // Snap onto the spot: fishingspot platform sits at +0.7, fallback ground at +1.0.
-        if (fishingSpotBlock != null)
-        {
-            entity.Pos.X = fishingSpotBlock.X + 0.5;
-            entity.Pos.Z = fishingSpotBlock.Z + 0.5;
-            entity.Pos.Y = fishingSpotBlock.Y + (isFallbackSpot ? 1.0 : 0.7);
-        }
+        // Sit at the supporting surface. Fallback StandPos is already the air cell above ground.
+        if (targetPos != null) entity.Pos.SetPos(targetPos);
+        nextSpotValidationMs = 0;
 
         EnsureFishingAnimation();
         entity.Pos.Yaw = fishingYaw;
@@ -517,34 +604,76 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
         pathfinder.blockAccessor.Begin();
         pathfinder.SetEntityCollisionBox(entity);
         BlockPos startPos = pathfinder.GetStartPos(entity.Pos.XYZ);
-        currentPath = pathfinder.FindPath(startPos, targetPos.AsBlockPos, pathfindNodes);
         pathfinder.blockAccessor.Commit();
+
+        BlockPos destination = targetPos.AsBlockPos;
+        bool waypointTried = false;
+
+        // The home trip can usually replay the exact route walked to the water. Longer trips use
+        // the village graph before attempting a large direct solve.
+        if (phase == Phase.GoHome
+            && VillagerRecovery.TryCachedReturnRoute(entity, destination, out List<VillagerPathNode> cachedReturn))
+        {
+            currentPath = cachedReturn;
+        }
+        else if (IsLongRoute(startPos, destination))
+        {
+            waypointTried = true;
+            currentPath = VillagerRecovery.TryWaypointPath(entity, pathfinder, startPos, destination);
+        }
 
         if (currentPath == null || currentPath.Count == 0)
         {
-            stuck = true;
-            // Invalidate cached spot on path failure so we don't retry the same unreachable
-            // shoreline for the whole cache window.
-            if (phase == Phase.GoToFishingSpot)
-            {
-                cachedSpot = null;
-                cacheExpiresMs = -1L;
-            }
+            pathfinder.blockAccessor.Begin();
+            pathfinder.SetEntityCollisionBox(entity);
+            currentPath = pathfinder.FindPath(startPos, destination, Math.Min(pathfindNodes, InitialSearchDepth));
+            pathfinder.blockAccessor.Commit();
+        }
+
+        if ((currentPath == null || currentPath.Count == 0) && !waypointTried)
+        {
+            currentPath = VillagerRecovery.TryWaypointPath(entity, pathfinder, startPos, destination);
+        }
+
+        if (currentPath == null || currentPath.Count == 0)
+        {
+            FailRoute();
             return;
         }
 
+        if (phase == Phase.GoToFishingSpot) VillagerRecovery.RememberRoute(entity, currentPath);
         currentPathIndex = 0;
         lastPosition = entity.Pos.XYZ.Clone();
         stuckCheckTime = entity.World.ElapsedMilliseconds;
         timesStuck = 0;
+        routeBackoff.Reset();
         stuck = false;
+    }
+
+    private void FailRoute()
+    {
+        stuck = true;
+        routeBackoff.Fail(entity.World.ElapsedMilliseconds);
+        if (phase != Phase.GoHome)
+        {
+            RememberUnreachableSpot(fishingSpotBlock);
+            cachedSpot = null;
+            cacheExpiresMs = -1L;
+        }
+    }
+
+    private static bool IsLongRoute(BlockPos start, BlockPos end)
+    {
+        int dx = start.X - end.X;
+        int dz = start.Z - end.Z;
+        return dx * dx + dz * dz >= LongRouteThresholdSq;
     }
 
     private void HandlePathTraversal()
     {
         if (currentPath == null || currentPathIndex >= currentPath.Count)
         {
-            stuck = true;
+            FailRoute();
             return;
         }
 
@@ -609,7 +738,7 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
                 }
                 else
                 {
-                    stuck = true;
+                    FailRoute();
                 }
             }
             else
@@ -629,8 +758,14 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
         pathfinder.blockAccessor.Begin();
         pathfinder.SetEntityCollisionBox(entity);
         BlockPos startPos = pathfinder.GetStartPos(entity.Pos.XYZ);
-        List<VillagerPathNode> newPath = pathfinder.FindPath(startPos, targetPos.AsBlockPos, pathfindNodes);
+        BlockPos destination = targetPos.AsBlockPos;
+        List<VillagerPathNode> newPath = pathfinder.FindPath(startPos, destination, RepathSearchDepth);
         pathfinder.blockAccessor.Commit();
+
+        if (newPath == null || newPath.Count == 0)
+        {
+            newPath = VillagerRecovery.TryWaypointPath(entity, pathfinder, startPos, destination);
+        }
 
         if (newPath != null && newPath.Count > 0)
         {
@@ -667,8 +802,28 @@ public class AiTaskVillagerAnglerFish : AiTaskBase
     public override void OnEntityDespawn(EntityDespawnData reason)
     {
         UnreserveSpot(fishingSpotBlock);
+        VillagerRecovery.ForgetRoute(entity.EntityId);
         fishingSpotBlock = null;
         base.OnEntityDespawn(reason);
+    }
+
+    private void RememberUnreachableSpot(BlockPos spot)
+    {
+        if (spot == null) return;
+        unreachableSpotsUntil[spot.Copy()] = entity.World.ElapsedMilliseconds + UnreachableSpotCooldownMs;
+    }
+
+    private bool IsTemporarilyUnreachable(BlockPos spot, long now)
+    {
+        if (!unreachableSpotsUntil.TryGetValue(spot, out long until)) return false;
+        if (now < until) return true;
+        unreachableSpotsUntil.Remove(spot);
+        return false;
+    }
+
+    internal static void ClearStatics()
+    {
+        lock (ReservedSpots) ReservedSpots.Clear();
     }
 
     private bool IsAngler()

@@ -26,6 +26,8 @@ public class AiTaskVillagerProfessionIdle : AiTaskGotoAndInteract
 		plantFlowerpot = taskConfig["plantFlowerpot"].AsBool();
 	}
 
+	public override bool CanEverRun => base.CanEverRun && IsProfession();
+
 	protected override Vec3d GetTargetPos()
 	{
 		if (!IsProfession())

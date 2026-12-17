@@ -13,7 +13,8 @@ namespace VsVillage;
 
 public class EntityBehaviorVillager : EntityBehavior
 {
-    public VillagerPathfind Pathfind;
+    private VillagerPathfind pathfind;
+    public VillagerPathfind Pathfind => pathfind ??= entity.Api is ICoreServerAPI sapi ? new VillagerPathfind(sapi) : null;
 
     public EnumVillagerProfession Profession;
 
@@ -26,6 +27,14 @@ public class EntityBehaviorVillager : EntityBehavior
     public string VillageId => entity.WatchedAttributes.GetString("villageId");
 
     public string VillageName => entity.WatchedAttributes.GetString("villageName");
+
+    // SetBlockPos stores codeX/Y/Z, so removing "code" alone left the old position in place.
+    private void ClearPos(string code)
+    {
+        entity.WatchedAttributes.RemoveAttribute(code + "X");
+        entity.WatchedAttributes.RemoveAttribute(code + "Y");
+        entity.WatchedAttributes.RemoveAttribute(code + "Z");
+    }
 
     public BlockPos Workstation
     {
@@ -41,7 +50,7 @@ public class EntityBehaviorVillager : EntityBehavior
             }
             else
             {
-                entity.WatchedAttributes.RemoveAttribute("workstation");
+                ClearPos("workstation");
             }
             entity.WatchedAttributes.MarkPathDirty("workstation");
         }
@@ -61,7 +70,7 @@ public class EntityBehaviorVillager : EntityBehavior
             }
             else
             {
-                entity.WatchedAttributes.RemoveAttribute("bed");
+                ClearPos("bed");
             }
             entity.WatchedAttributes.MarkPathDirty("bed");
         }
@@ -81,7 +90,7 @@ public class EntityBehaviorVillager : EntityBehavior
             }
             else
             {
-                entity.WatchedAttributes.RemoveAttribute("guardpost");
+                ClearPos("guardpost");
             }
             entity.WatchedAttributes.MarkPathDirty("guardpost");
         }
@@ -113,7 +122,7 @@ public class EntityBehaviorVillager : EntityBehavior
         {
             if (_village == null && !string.IsNullOrEmpty(VillageId))
             {
-                _village = entity.Api?.ModLoader.GetModSystem<VillageManager>()?.GetVillage(VillageId);
+                _village = SystemCache<VillageManager>.Get(entity.Api)?.GetVillage(VillageId);
             }
             return _village;
         }
@@ -150,13 +159,21 @@ public class EntityBehaviorVillager : EntityBehavior
         Profession = parsedProfession;
         if (entity.Api is ICoreServerAPI)
         {
-            Pathfind = new VillagerPathfind(entity.Api as ICoreServerAPI);
             _initCallbackId = entity.World.RegisterCallback(delegate
             {
                 _initCallbackId = -1;
                 InitVillageAfterChunkLoading();
             }, 5000);
         }
+    }
+
+    public override void AfterInitialized(bool onFirstSpawn)
+    {
+        base.AfterInitialized(onFirstSpawn);
+        if (entity.Api is not ICoreServerAPI) return;
+        SmithStock.Apply(entity, onFirstSpawn);
+        AiTaskManager tasks = entity.GetBehavior<EntityBehaviorTaskAI>()?.TaskManager;
+        tasks?.AllTasks.RemoveAll(task => task is IVillagerTask { CanEverRun: false });
     }
 
     private void InitVillageAfterChunkLoading()
@@ -174,7 +191,7 @@ public class EntityBehaviorVillager : EntityBehavior
         }
 
         string savedVillageId = VillageId;
-        VillageManager vm = entity.Api?.ModLoader.GetModSystem<VillageManager>();
+        VillageManager vm = SystemCache<VillageManager>.Get(entity.Api);
 
         if (string.IsNullOrEmpty(savedVillageId))
         {
@@ -240,6 +257,8 @@ public class EntityBehaviorVillager : EntityBehavior
                 }
             }
 
+            ReconcileGuardDuty(village);
+
             ApplyShopType(village);
         }
         else
@@ -250,6 +269,49 @@ public class EntityBehaviorVillager : EntityBehavior
                 "[VsVillage] Villager " + entity.EntityId + " (" + entity.Code?.Path +
                 ") has stale VillageId '" + savedVillageId + "' - village not found. Use Recover Villagers in the Management GUI.");
         }
+    }
+
+    // Guard duty lives in two places and either one can be the survivor: the GUI writes the village
+    // record even when the guard's chunk is unloaded, and a re-registered post comes back empty.
+    private void ReconcileGuardDuty(Village village)
+    {
+        foreach (var entry in village.GuardPosts)
+        {
+            if (entry.Value.DayOwnerId == entity.EntityId)
+            {
+                GuardPost = entry.Key;
+                GuardShift = EnumGuardShift.day;
+                return;
+            }
+            if (entry.Value.NightOwnerId == entity.EntityId)
+            {
+                GuardPost = entry.Key;
+                GuardShift = EnumGuardShift.night;
+                return;
+            }
+        }
+
+        BlockPos savedPost = GuardPost;
+        if (savedPost == null) return;
+
+        EnumGuardShift savedShift = GuardShift;
+        if (savedShift == EnumGuardShift.none)
+        {
+            GuardPost = null;
+            return;
+        }
+
+        // Post not registered means an unloaded chunk more often than a deleted post, so the
+        // attributes stay put and the post re-seeds the village record when its chunk comes back.
+        if (!village.GuardPosts.TryGetValue(savedPost, out VillagerGuardPost gp)) return;
+
+        long owner = gp.OwnerFor(savedShift);
+        if (owner == entity.EntityId) return;
+
+        entity.Api?.Logger.Notification("[VsVillage] Villager " + entity.EntityId +
+            " lost its " + savedShift + " watch at guard post " + savedPost + " to entity " + owner + ".");
+        GuardPost = null;
+        GuardShift = EnumGuardShift.none;
     }
 
     // TradeProps is set from entity JSON during Initialize, which runs before this, so the
@@ -268,6 +330,17 @@ public class EntityBehaviorVillager : EntityBehavior
     public override void OnEntityDeath(DamageSource damageSourceForDeath)
     {
         Village?.RemoveVillager(entity.EntityId);
+        if (entity.Api is ICoreServerAPI deathApi)
+        {
+            try
+            {
+                VillageChat.SendVillagerDeath(deathApi, entity, Profession, damageSourceForDeath);
+            }
+            catch (Exception ex)
+            {
+                deathApi.Logger.Warning("[VsVillage] Could not send villager death notification: " + ex.Message);
+            }
+        }
         // Schedule corpse despawn - 60 s gives the player time to see what happened.
         if (entity.Api is ICoreServerAPI sapi)
         {

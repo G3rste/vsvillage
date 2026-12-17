@@ -1,0 +1,633 @@
+{
+ "textureWidth": 16,
+ "textureHeight": 16,
+ "textures": {
+  "wood": "game:block/wood/debarked/oak",
+  "woodtop": "game:block/wood/debarked/oak",
+  "rock": "game:block/stone/rock/granite1",
+  "iron": "game:block/metal/ingot/iron"
+ },
+ "elements": [
+  {
+   "name": "Top",
+   "from": [
+    0,
+    10,
+    1
+   ],
+   "to": [
+    16,
+    13,
+    15
+   ],
+   "faces": {
+    "north": {
+     "texture": "#wood",
+     "uv": [
+      0,
+      3,
+      16,
+      6
+     ]
+    },
+    "east": {
+     "texture": "#wood",
+     "uv": [
+      1,
+      3,
+      15,
+      6
+     ]
+    },
+    "south": {
+     "texture": "#wood",
+     "uv": [
+      0,
+      3,
+      16,
+      6
+     ]
+    },
+    "west": {
+     "texture": "#wood",
+     "uv": [
+      1,
+      3,
+      15,
+      6
+     ]
+    },
+    "up": {
+     "texture": "#woodtop",
+     "uv": [
+      0,
+      1,
+      16,
+      15
+     ]
+    },
+    "down": {
+     "texture": "#woodtop",
+     "uv": [
+      0,
+      1,
+      16,
+      15
+     ]
+    }
+   }
+  },
+  {
+   "name": "Leg0",
+   "from": [
+    1,
+    0,
+    2
+   ],
+   "to": [
+    3,
+    10,
+    4
+   ],
+   "faces": {
+    "north": {
+     "texture": "#wood",
+     "uv": [
+      1,
+      6,
+      3,
+      16
+     ]
+    },
+    "east": {
+     "texture": "#wood",
+     "uv": [
+      2,
+      6,
+      4,
+      16
+     ]
+    },
+    "south": {
+     "texture": "#wood",
+     "uv": [
+      1,
+      6,
+      3,
+      16
+     ]
+    },
+    "west": {
+     "texture": "#wood",
+     "uv": [
+      2,
+      6,
+      4,
+      16
+     ]
+    },
+    "up": {
+     "texture": "#wood",
+     "uv": [
+      1,
+      2,
+      3,
+      4
+     ]
+    },
+    "down": {
+     "texture": "#wood",
+     "uv": [
+      1,
+      2,
+      3,
+      4
+     ]
+    }
+   }
+  },
+  {
+   "name": "Leg1",
+   "from": [
+    13,
+    0,
+    2
+   ],
+   "to": [
+    15,
+    10,
+    4
+   ],
+   "faces": {
+    "north": {
+     "texture": "#wood",
+     "uv": [
+      13,
+      6,
+      15,
+      16
+     ]
+    },
+    "east": {
+     "texture": "#wood",
+     "uv": [
+      2,
+      6,
+      4,
+      16
+     ]
+    },
+    "south": {
+     "texture": "#wood",
+     "uv": [
+      13,
+      6,
+      15,
+      16
+     ]
+    },
+    "west": {
+     "texture": "#wood",
+     "uv": [
+      2,
+      6,
+      4,
+      16
+     ]
+    },
+    "up": {
+     "texture": "#wood",
+     "uv": [
+      13,
+      2,
+      15,
+      4
+     ]
+    },
+    "down": {
+     "texture": "#wood",
+     "uv": [
+      13,
+      2,
+      15,
+      4
+     ]
+    }
+   }
+  },
+  {
+   "name": "Leg2",
+   "from": [
+    1,
+    0,
+    12
+   ],
+   "to": [
+    3,
+    10,
+    14
+   ],
+   "faces": {
+    "north": {
+     "texture": "#wood",
+     "uv": [
+      1,
+      6,
+      3,
+      16
+     ]
+    },
+    "east": {
+     "texture": "#wood",
+     "uv": [
+      12,
+      6,
+      14,
+      16
+     ]
+    },
+    "south": {
+     "texture": "#wood",
+     "uv": [
+      1,
+      6,
+      3,
+      16
+     ]
+    },
+    "west": {
+     "texture": "#wood",
+     "uv": [
+      12,
+      6,
+      14,
+      16
+     ]
+    },
+    "up": {
+     "texture": "#wood",
+     "uv": [
+      1,
+      12,
+      3,
+      14
+     ]
+    },
+    "down": {
+     "texture": "#wood",
+     "uv": [
+      1,
+      12,
+      3,
+      14
+     ]
+    }
+   }
+  },
+  {
+   "name": "Leg3",
+   "from": [
+    13,
+    0,
+    12
+   ],
+   "to": [
+    15,
+    10,
+    14
+   ],
+   "faces": {
+    "north": {
+     "texture": "#wood",
+     "uv": [
+      13,
+      6,
+      15,
+      16
+     ]
+    },
+    "east": {
+     "texture": "#wood",
+     "uv": [
+      12,
+      6,
+      14,
+      16
+     ]
+    },
+    "south": {
+     "texture": "#wood",
+     "uv": [
+      13,
+      6,
+      15,
+      16
+     ]
+    },
+    "west": {
+     "texture": "#wood",
+     "uv": [
+      12,
+      6,
+      14,
+      16
+     ]
+    },
+    "up": {
+     "texture": "#wood",
+     "uv": [
+      13,
+      12,
+      15,
+      14
+     ]
+    },
+    "down": {
+     "texture": "#wood",
+     "uv": [
+      13,
+      12,
+      15,
+      14
+     ]
+    }
+   }
+  },
+  {
+   "name": "Stretcher",
+   "from": [
+    3,
+    3,
+    3
+   ],
+   "to": [
+    13,
+    5,
+    13
+   ],
+   "faces": {
+    "north": {
+     "texture": "#wood",
+     "uv": [
+      3,
+      11,
+      13,
+      13
+     ]
+    },
+    "east": {
+     "texture": "#wood",
+     "uv": [
+      3,
+      11,
+      13,
+      13
+     ]
+    },
+    "south": {
+     "texture": "#wood",
+     "uv": [
+      3,
+      11,
+      13,
+      13
+     ]
+    },
+    "west": {
+     "texture": "#wood",
+     "uv": [
+      3,
+      11,
+      13,
+      13
+     ]
+    },
+    "up": {
+     "texture": "#wood",
+     "uv": [
+      3,
+      3,
+      13,
+      13
+     ]
+    },
+    "down": {
+     "texture": "#wood",
+     "uv": [
+      3,
+      3,
+      13,
+      13
+     ]
+    }
+   }
+  },
+  {
+   "name": "Stone",
+   "from": [
+    4,
+    13,
+    4
+   ],
+   "to": [
+    12,
+    20,
+    12
+   ],
+   "faces": {
+    "north": {
+     "texture": "#rock",
+     "uv": [
+      4,
+      -4,
+      12,
+      3
+     ]
+    },
+    "east": {
+     "texture": "#rock",
+     "uv": [
+      4,
+      -4,
+      12,
+      3
+     ]
+    },
+    "south": {
+     "texture": "#rock",
+     "uv": [
+      4,
+      -4,
+      12,
+      3
+     ]
+    },
+    "west": {
+     "texture": "#rock",
+     "uv": [
+      4,
+      -4,
+      12,
+      3
+     ]
+    },
+    "up": {
+     "texture": "#rock",
+     "uv": [
+      4,
+      4,
+      12,
+      12
+     ]
+    },
+    "down": {
+     "texture": "#rock",
+     "uv": [
+      4,
+      4,
+      12,
+      12
+     ]
+    }
+   }
+  },
+  {
+   "name": "ChiselBlade",
+   "from": [
+    12.5,
+    13,
+    9
+   ],
+   "to": [
+    13.5,
+    13.5,
+    13
+   ],
+   "faces": {
+    "north": {
+     "texture": "#iron",
+     "uv": [
+      12.5,
+      2.5,
+      13.5,
+      3
+     ]
+    },
+    "east": {
+     "texture": "#iron",
+     "uv": [
+      9,
+      2.5,
+      13,
+      3
+     ]
+    },
+    "south": {
+     "texture": "#iron",
+     "uv": [
+      12.5,
+      2.5,
+      13.5,
+      3
+     ]
+    },
+    "west": {
+     "texture": "#iron",
+     "uv": [
+      9,
+      2.5,
+      13,
+      3
+     ]
+    },
+    "up": {
+     "texture": "#iron",
+     "uv": [
+      12.5,
+      9,
+      13.5,
+      13
+     ]
+    },
+    "down": {
+     "texture": "#iron",
+     "uv": [
+      12.5,
+      9,
+      13.5,
+      13
+     ]
+    }
+   }
+  },
+  {
+   "name": "ChiselGrip",
+   "from": [
+    12.5,
+    13,
+    13
+   ],
+   "to": [
+    13.5,
+    13.8,
+    15
+   ],
+   "faces": {
+    "north": {
+     "texture": "#wood",
+     "uv": [
+      12.5,
+      2.1999999999999993,
+      13.5,
+      3
+     ]
+    },
+    "east": {
+     "texture": "#wood",
+     "uv": [
+      13,
+      2.1999999999999993,
+      15,
+      3
+     ]
+    },
+    "south": {
+     "texture": "#wood",
+     "uv": [
+      12.5,
+      2.1999999999999993,
+      13.5,
+      3
+     ]
+    },
+    "west": {
+     "texture": "#wood",
+     "uv": [
+      13,
+      2.1999999999999993,
+      15,
+      3
+     ]
+    },
+    "up": {
+     "texture": "#wood",
+     "uv": [
+      12.5,
+      13,
+      13.5,
+      15
+     ]
+    },
+    "down": {
+     "texture": "#wood",
+     "uv": [
+      12.5,
+      13,
+      13.5,
+      15
+     ]
+    }
+   }
+  }
+ ]
+}

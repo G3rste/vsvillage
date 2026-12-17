@@ -11,10 +11,11 @@ namespace VsVillage;
 
 // Villager flee task using VillagerAStarNew (gates, fences, terrain). Replaces vanilla fleeentity for villagers.
 // SHELTER mode first (nearest barracks, then bed), PANIC mode fallback (5-angle away-from-threat A* legs).
-public class AiTaskVillagerFleeEntity : AiTaskBase
+public class AiTaskVillagerFleeEntity : AiTaskBase, IVillagerTask
 {
     // === Config ===
     private readonly List<string> threatCodes = new List<string>();
+    private readonly EntityCodeMatcher codeMatcher;
     private readonly List<string> excludeSuffixes = new List<string>();
     private readonly string onlyForEntitySuffix;
     private readonly bool useShelter;
@@ -47,6 +48,11 @@ public class AiTaskVillagerFleeEntity : AiTaskBase
 
     private const long RepathIntervalMs = 1500L;
     private const long StuckCheckMs = 2000L;
+    private const int ShelterDirectSearchDepth = 6000;
+    private const int LongRouteThresholdSq = 24 * 24;
+
+    // Cornered: without this the five panic searches rerun on every threat scan.
+    private readonly RouteBackoff routeBackoff = new RouteBackoff();
 
     // Cower animation played once the villager is at the shelter position.
     // Matches the storm-shelter idle so it reads as "huddled and waiting".
@@ -75,6 +81,7 @@ public class AiTaskVillagerFleeEntity : AiTaskBase
                 string s = c.AsString();
                 if (!string.IsNullOrEmpty(s)) threatCodes.Add(s);
             }
+        codeMatcher = new EntityCodeMatcher(threatCodes);
 
         JsonObject exclNode = taskConfig["excludeEntitySuffixes"];
         if (exclNode != null && exclNode.Exists)
@@ -83,9 +90,7 @@ public class AiTaskVillagerFleeEntity : AiTaskBase
             excludeSuffixes.AddRange(excl);
         }
 
-        pathfinder = new VillagerAStarNew(
-            entity.World.GetCachingBlockAccessor(synchronize: false, relight: false),
-            entity.World, entity);
+        pathfinder = VillagerAStarNew.For(entity);
     }
 
     // === Scan throttle ===
@@ -118,10 +123,15 @@ public class AiTaskVillagerFleeEntity : AiTaskBase
 
     // === ShouldExecute ===
 
+    public bool CanEverRun => threatCodes.Count > 0
+        && (onlyForEntitySuffix == null || entity.Code?.Path?.EndsWith(onlyForEntitySuffix, StringComparison.OrdinalIgnoreCase) == true)
+        && !excludeSuffixes.Exists(s => entity.Code?.Path?.EndsWith(s, StringComparison.OrdinalIgnoreCase) == true);
+
     public override bool ShouldExecute()
     {
         if (threatCodes.Count == 0) return false;
         if (cooldownUntilMs > entity.World.ElapsedMilliseconds) return false;
+        if (routeBackoff.Waiting(entity.World.ElapsedMilliseconds, entity.Pos.AsBlockPos, null, RouteBackoff.UrgentCapMs)) return false;
 
         string myPath = entity.Code?.Path ?? "";
         if (onlyForEntitySuffix != null && !myPath.EndsWith(onlyForEntitySuffix, StringComparison.OrdinalIgnoreCase))
@@ -139,8 +149,7 @@ public class AiTaskVillagerFleeEntity : AiTaskBase
         if (nowFlee - _lastFleeScanMs < _fleeScanIntervalMs) return false;
         _lastFleeScanMs = nowFlee;
 
-        threat = entity.World.GetNearestEntity(
-            entity.Pos.XYZ, seekingRange, MaxVertDetection,
+        threat = ThreatScan.Nearest(entity.World, entity.Pos.XYZ, seekingRange, MaxVertDetection,
             e => e != entity && e.Alive && e.IsInteractable && MatchesThreat(e));
 
         return threat != null;
@@ -312,7 +321,7 @@ public class AiTaskVillagerFleeEntity : AiTaskBase
             .First();
 
         // Constrain to the workstation's room so we don't end up outside.
-        RoomRegistry roomReg = entity.Api.ModLoader.GetModSystem<RoomRegistry>();
+        RoomRegistry roomReg = SystemCache<RoomRegistry>.Get(entity.Api);
         Room room = null;
         try { room = roomReg?.GetRoomForPosition(nearest.Pos); } catch { }
 
@@ -365,8 +374,25 @@ public class AiTaskVillagerFleeEntity : AiTaskBase
         pathfinder.blockAccessor.Begin();
         pathfinder.SetEntityCollisionBox(entity);
         BlockPos start = pathfinder.GetStartPos(entity.Pos.XYZ);
-        currentPath = pathfinder.FindPath(start, shelterPos.AsBlockPos, 10000);
         pathfinder.blockAccessor.Commit();
+
+        BlockPos destination = shelterPos.AsBlockPos;
+        int dx = start.X - destination.X;
+        int dz = start.Z - destination.Z;
+        bool waypointTried = dx * dx + dz * dz >= LongRouteThresholdSq;
+        if (waypointTried)
+            currentPath = VillagerRecovery.TryWaypointPath(entity, pathfinder, start, destination, RouteBackoff.UrgentCapMs);
+
+        if (currentPath == null || currentPath.Count == 0)
+        {
+            pathfinder.blockAccessor.Begin();
+            pathfinder.SetEntityCollisionBox(entity);
+            currentPath = pathfinder.FindPath(start, destination, ShelterDirectSearchDepth, RouteBackoff.UrgentCapMs);
+            pathfinder.blockAccessor.Commit();
+        }
+        if ((currentPath == null || currentPath.Count == 0) && !waypointTried)
+            currentPath = VillagerRecovery.TryWaypointPath(entity, pathfinder, start, destination, RouteBackoff.UrgentCapMs);
+
         if (currentPath != null && currentPath.Count > 0)
         {
             pathIndex = 0;
@@ -443,10 +469,15 @@ public class AiTaskVillagerFleeEntity : AiTaskBase
             // Stay inside village radius. Skip any angle that lands outside.
             if (village?.Pos != null && village.Pos.HorDistanceSqTo(dest.X, dest.Z) > villageRadiusSq) continue;
 
-            List<VillagerPathNode> path = pathfinder.FindPath(startPos, dest, 1200);
+            // Uneven ground put most of these in mid-air or inside a hill, which no search can reach.
+            dest = pathfinder.GroundNear(dest, 4);
+            if (dest == null) continue;
+
+            List<VillagerPathNode> path = pathfinder.FindPath(startPos, dest, 1200, RouteBackoff.UrgentCapMs);
             if (path != null && path.Count > 1)
             {
                 pathfinder.blockAccessor.Commit();
+                routeBackoff.Reset();
                 currentPath = path;
                 pathIndex = 0;
                 stuck = false;
@@ -456,6 +487,7 @@ public class AiTaskVillagerFleeEntity : AiTaskBase
         }
 
         pathfinder.blockAccessor.Commit();
+        routeBackoff.Fail(entity.World.ElapsedMilliseconds, RouteBackoff.UrgentCapMs);
         stuck = true;
     }
 
@@ -553,21 +585,5 @@ public class AiTaskVillagerFleeEntity : AiTaskBase
 
     // === Helpers ===
 
-    private bool MatchesThreat(Entity e)
-    {
-        string path = e.Code?.Path ?? "";
-        foreach (string pattern in threatCodes)
-        {
-            if (pattern.EndsWith("*"))
-            {
-                if (path.StartsWith(pattern.Substring(0, pattern.Length - 1),
-                    StringComparison.OrdinalIgnoreCase)) return true;
-            }
-            else if (string.Equals(path, pattern, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
+    private bool MatchesThreat(Entity e) => codeMatcher.Matches(e);
 }

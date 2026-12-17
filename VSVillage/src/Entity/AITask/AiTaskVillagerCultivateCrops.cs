@@ -34,6 +34,8 @@ public class AiTaskVillagerCultivateCrops : AiTaskGotoAndInteract
         }.Init();
     }
 
+    public override bool CanEverRun => base.CanEverRun && IsFarmer();
+
     protected override Vec3d GetTargetPos()
     {
         if (!IsFarmer())
@@ -46,7 +48,7 @@ public class AiTaskVillagerCultivateCrops : AiTaskGotoAndInteract
         // Search around this farmer's OWN workstation, not wherever she happens to stand. Searching
         // from the entity made every farmer converge on the same nearest corner; anchoring on the
         // workstation gives each one a natural zone of the field.
-        nearestFarmland = entity.Api.ModLoader.GetModSystem<POIRegistry>().GetNearestPoi(FarmSearchOrigin(), base.maxDistance, isValidFarmland) as BlockEntityFarmland;
+        nearestFarmland = SystemCache<POIRegistry>.Get(entity.Api).GetNearestPoi(FarmSearchOrigin(), base.maxDistance, isValidFarmland) as BlockEntityFarmland;
         if (nearestFarmland == null)
         {
             return null;
@@ -83,6 +85,8 @@ public class AiTaskVillagerCultivateCrops : AiTaskGotoAndInteract
         BlockPos ws = entity.GetBehavior<EntityBehaviorVillager>()?.Workstation;
         return ws != null ? ws.ToVec3d().Add(0.5, 0.0, 0.5) : entity.Pos.XYZ;
     }
+
+    internal static void ClearStatics() => recentlyCultivatedFarmland.Clear();
 
     private bool IsFarmer()
     {

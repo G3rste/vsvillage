@@ -4,6 +4,15 @@ using Vintagestory.API.MathTools;
 
 namespace VsVillage;
 
+// One cell of a stored waypoint-to-waypoint route. IsDoor is kept from the original search so a
+// rehydrated leg still drives DoorPathHelper without re-reading every block.
+public struct WaypointLegStep
+{
+	public BlockPos Pos;
+
+	public bool IsDoor;
+}
+
 [ProtoContract(ImplicitFields = ImplicitFields.None)]
 public class VillageWaypoint
 {
@@ -20,16 +29,65 @@ public class VillageWaypoint
 
 	public Dictionary<VillageWaypoint, VillageWaypointPath> ReachableNodes = new Dictionary<VillageWaypoint, VillageWaypointPath>();
 
+	// The block-level route to each neighbour, kept from the A* BuildWaypointGraph already runs and
+	// then discarded. Transient like the rest of the graph, so it carries no ProtoMember.
+	public Dictionary<VillageWaypoint, List<WaypointLegStep>> NeighbourLegs = new Dictionary<VillageWaypoint, List<WaypointLegStep>>();
+
+	// Stamped when a stored leg was found broken and a fresh solve failed too. Without the cooldown a
+	// severed edge costs one full search per villager per trip.
+	public Dictionary<VillageWaypoint, long> LegFailedAtMs = new Dictionary<VillageWaypoint, long>();
+
 	public void SetNeighbour(VillageWaypoint newNeighbour, int distance)
 	{
 		Neighbours[newNeighbour] = distance;
 		_Neighbours[newNeighbour.Pos] = distance;
 	}
 
+	public void SetLeg(VillageWaypoint neighbour, List<WaypointLegStep> leg)
+	{
+		NeighbourLegs[neighbour] = leg;
+		LegFailedAtMs.Remove(neighbour);
+	}
+
+	public List<WaypointLegStep> GetLeg(VillageWaypoint neighbour)
+	{
+		return NeighbourLegs.TryGetValue(neighbour, out List<WaypointLegStep> leg) ? leg : null;
+	}
+
 	public void RemoveNeighbour(VillageWaypoint waypoint)
 	{
 		Neighbours.Remove(waypoint);
 		_Neighbours.Remove(waypoint.Pos);
+		NeighbourLegs.Remove(waypoint);
+		LegFailedAtMs.Remove(waypoint);
+	}
+
+	public static List<WaypointLegStep> ToLeg(List<VillagerPathNode> path)
+	{
+		if (path == null || path.Count < 2) return null;
+		List<WaypointLegStep> leg = new List<WaypointLegStep>(path.Count);
+		for (int i = 0; i < path.Count; i++)
+		{
+			if (path[i]?.BlockPos == null) return null;
+			leg.Add(new WaypointLegStep { Pos = path[i].BlockPos.Copy(), IsDoor = path[i].IsDoor });
+		}
+		return leg;
+	}
+
+	// Y deltas are the only direction-dependent part of traversable(): a 2-block drop is allowed but
+	// only a 1.2 step up, while the diagonal corner test probes the same pair of cells either way.
+	public static List<WaypointLegStep> TryReverse(List<WaypointLegStep> leg)
+	{
+		if (leg == null || leg.Count < 2) return null;
+		for (int i = leg.Count - 1; i > 0; i--)
+		{
+			int rise = leg[i - 1].Pos.Y - leg[i].Pos.Y;
+			if (rise > 1) return null;
+			if (-rise > VillagerAStarNew.maxFallHeight) return null;
+		}
+		List<WaypointLegStep> reversed = new List<WaypointLegStep>(leg.Count);
+		for (int i = leg.Count - 1; i >= 0; i--) reversed.Add(leg[i]);
+		return reversed;
 	}
 
 	public void SetReachableNode(VillageWaypoint waypoint, VillageWaypointPath path)

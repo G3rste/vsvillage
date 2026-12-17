@@ -31,6 +31,8 @@ public class AiTaskVillagerSocialize : AiTaskGotoAndInteract
 			excludeSuffixes = System.Array.Empty<string>();
 	}
 
+	public override bool CanEverRun => base.CanEverRun && applicable && !System.Array.Exists(excludeSuffixes, s => entity.Code?.Path?.EndsWith(s) == true);
+
 	// Block socialize when sleeping, outside time window, or excluded by entity suffix.
 	public override bool ShouldExecute()
 	{

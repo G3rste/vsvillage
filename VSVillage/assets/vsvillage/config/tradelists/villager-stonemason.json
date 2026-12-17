@@ -1,0 +1,275 @@
+{
+    "money": {
+        "avg": 20,
+        "var": 5
+    },
+    "selling": {
+        "maxItems": 0,
+        "list": []
+    },
+    "buying": {
+        "maxItems": 6,
+        "list": [
+            {
+                "code": "game:stone-granite",
+                "type": "item",
+                "stacksize": 64,
+                "stock": {
+                    "avg": 6,
+                    "var": 2
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:stone-andesite",
+                "type": "item",
+                "stacksize": 64,
+                "stock": {
+                    "avg": 6,
+                    "var": 2
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:stone-basalt",
+                "type": "item",
+                "stacksize": 64,
+                "stock": {
+                    "avg": 6,
+                    "var": 2
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:stone-limestone",
+                "type": "item",
+                "stacksize": 64,
+                "stock": {
+                    "avg": 6,
+                    "var": 2
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:stone-sandstone",
+                "type": "item",
+                "stacksize": 64,
+                "stock": {
+                    "avg": 6,
+                    "var": 2
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:stone-chalk",
+                "type": "item",
+                "stacksize": 64,
+                "stock": {
+                    "avg": 6,
+                    "var": 2
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:stone-claystone",
+                "type": "item",
+                "stacksize": 64,
+                "stock": {
+                    "avg": 6,
+                    "var": 2
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:stone-slate",
+                "type": "item",
+                "stacksize": 64,
+                "stock": {
+                    "avg": 6,
+                    "var": 2
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:stone-peridotite",
+                "type": "item",
+                "stacksize": 64,
+                "stock": {
+                    "avg": 6,
+                    "var": 2
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:stone-shale",
+                "type": "item",
+                "stacksize": 64,
+                "stock": {
+                    "avg": 6,
+                    "var": 2
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:rock-granite",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:rock-andesite",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:rock-basalt",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:rock-limestone",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:rock-sandstone",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:rock-whitemarble",
+                "type": "block",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:clay-blue",
+                "type": "item",
+                "stacksize": 64,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:clay-red",
+                "type": "item",
+                "stacksize": 64,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:clay-fire",
+                "type": "item",
+                "stacksize": 32,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0
+                }
+            },
+            {
+                "code": "game:quicklime",
+                "type": "item",
+                "stacksize": 16,
+                "stock": {
+                    "avg": 4,
+                    "var": 1
+                },
+                "price": {
+                    "avg": 1,
+                    "var": 0.25
+                }
+            }
+        ]
+    }
+}

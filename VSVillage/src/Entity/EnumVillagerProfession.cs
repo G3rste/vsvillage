@@ -12,5 +12,6 @@ public enum EnumVillagerProfession
 	baker,
 	builder,
 	angler,
-	woodworker
+	woodworker,
+	stonemason
 }

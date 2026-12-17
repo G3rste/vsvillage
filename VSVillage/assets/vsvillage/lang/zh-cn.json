@@ -374,5 +374,11 @@
     "dialogue-mechbeforetimes": "该单元的建立不是为了与其他保存您所寻求信息的档案馆连接。我依靠发条装置来设定，它让我向前看……而不是向后看。如果我确实有这样的信息，那也是有限的。",
     "management-recover-villagers": "恢复村民",
     "management-recover-fixtures": "恢复赛程",
-    "management-dismiss-mechhelper": "解雇结算管理员"
+    "management-dismiss-mechhelper": "解雇结算管理员",
+    "villager-death-by-entity":"{0}（{1}）被击杀，凶手：{2}。",
+    "villager-death-fall":"{0}（{1}）摔死了。",
+    "villager-death-drown":"{0}（{1}）淹死了。",
+    "villager-death-void":"{0}（{1}）死于虚空。",
+    "villager-death-by-cause":"{0}（{1}）死因：{2}。",
+    "villager-death-unknown":"{0}（{1}）死亡了。"
 }

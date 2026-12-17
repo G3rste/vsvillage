@@ -117,7 +117,7 @@ public static class DoorPathHelper
 	public static bool IsLocked(IWorldAccessor world, BlockPos pos)
 	{
 		if (world == null || pos == null) return false;
-		ModSystemBlockReinforcement bre = world.Api?.ModLoader?.GetModSystem<ModSystemBlockReinforcement>();
+		ModSystemBlockReinforcement bre = SystemCache<ModSystemBlockReinforcement>.Get(world.Api);
 		return bre?.GetReinforcment(pos)?.Locked == true;
 	}
 

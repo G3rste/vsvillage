@@ -1,0 +1,90 @@
+{
+    "code": "masonbench",
+    "class": "Block",
+    "behaviors": [
+        {
+            "name": "HorizontalOrientable"
+        }
+    ],
+    "variantgroups": [
+        {
+            "code": "state",
+            "states": [
+                "empty",
+                "stone"
+            ]
+        },
+        {
+            "code": "side",
+            "loadFromProperties": "abstract/horizontalorientation"
+        }
+    ],
+    "creativeinventory": {
+        "general": [
+            "masonbench-empty-east"
+        ]
+    },
+    "drops": [
+        {
+            "type": "block",
+            "code": "masonbench-empty-east"
+        }
+    ],
+    "shape": {
+        "base": "vsvillage:masonbench-{state}",
+        "rotateYByType": {
+            "*-north": 0,
+            "*-east": 270,
+            "*-south": 180,
+            "*-west": 90
+        }
+    },
+    "blockmaterial": "Wood",
+    "sounds": {
+        "place": "game:block/planks",
+        "hit": "game:block/planks",
+        "break": "game:block/planks",
+        "walk": "game:walk/wood"
+    },
+    "sidesolid": {
+        "all": false
+    },
+    "sideopaque": {
+        "all": false
+    },
+    "collisionboxes": [
+        {
+            "x1": 0.0,
+            "y1": 0.0,
+            "z1": 0.0625,
+            "x2": 1.0,
+            "y2": 0.8125,
+            "z2": 0.9375
+        }
+    ],
+    "selectionboxesByType": {
+        "*-stone-*": [
+            {
+                "x1": 0.0,
+                "y1": 0.0,
+                "z1": 0.0625,
+                "x2": 1.0,
+                "y2": 1.25,
+                "z2": 0.9375
+            }
+        ],
+        "*": [
+            {
+                "x1": 0.0,
+                "y1": 0.0,
+                "z1": 0.0625,
+                "x2": 1.0,
+                "y2": 0.8125,
+                "z2": 0.9375
+            }
+        ]
+    },
+    "lightAbsorption": 1,
+    "maxStackSize": 4,
+    "canStep": false
+}

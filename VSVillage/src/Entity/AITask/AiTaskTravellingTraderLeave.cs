@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using Vintagestory.API.Common;
 using Vintagestory.API.Datastructures;
@@ -19,7 +19,9 @@ public class AiTaskTravellingTraderLeave : AiTaskBase
     // Despawn immediately if stuck within this many blocks of the exit target.
     private const float StuckNearExitDist = 15f;
 
-    private const int PathfindNodes = 20000;
+    private const int PathfindNodes = 8000;
+
+    private readonly RouteBackoff _routeBackoff = new RouteBackoff();
 
     // If we've been executing for more than this without despawning, give up
     // and let the behavior's fallback timeout handle it.
@@ -49,7 +51,7 @@ public class AiTaskTravellingTraderLeave : AiTaskBase
     public AiTaskTravellingTraderLeave(EntityAgent entity, JsonObject taskConfig, JsonObject aiConfig)
         : base(entity, taskConfig, aiConfig)
     {
-        _pathfinder = new VillagerAStarNew(entity.World.GetCachingBlockAccessor(synchronize: false, relight: false), entity.World, entity);
+        _pathfinder = VillagerAStarNew.For(entity);
     }
 
     public override bool ShouldExecute()
@@ -58,7 +60,11 @@ public class AiTaskTravellingTraderLeave : AiTaskBase
         {
             _behavior = entity.GetBehavior<EntityBehaviorTravellingTrader>();
         }
-        return _behavior?.IsLeaving ?? false;
+        if (!(_behavior?.IsLeaving ?? false)) return false;
+
+        // A failed exit search used to restart too quickly, so a trader that could not reach its
+        // exit repeatedly consumed a large A* budget until the behavior timeout stopped it.
+        return !_routeBackoff.Waiting(entity.World.ElapsedMilliseconds, entity.Pos.AsBlockPos);
     }
 
     public override void StartExecute()
@@ -83,7 +89,7 @@ public class AiTaskTravellingTraderLeave : AiTaskBase
             return;
         }
 
-        Village village = entity.World.Api.ModLoader.GetModSystem<VillageManager>()?.GetVillage(villageId);
+        Village village = SystemCache<VillageManager>.Get(entity.World.Api)?.GetVillage(villageId);
         if (village == null)
         {
             _stuck = true;
@@ -103,7 +109,8 @@ public class AiTaskTravellingTraderLeave : AiTaskBase
         BlockPos exitTarget = FindExitTarget(village);
         if (exitTarget == null)
         {
-            entity.World.Logger.Debug($"[TravellingTraderLeave:{entity.EntityId}] No valid exit surface found - will retry.");
+            _routeBackoff.Fail(entity.World.ElapsedMilliseconds);
+            entity.World.Logger.Debug($"[TravellingTraderLeave:{entity.EntityId}] No valid exit surface found.");
             return;
         }
 
@@ -117,10 +124,12 @@ public class AiTaskTravellingTraderLeave : AiTaskBase
 
         if (_path == null || _path.Count == 0)
         {
-            entity.World.Logger.Debug($"[TravellingTraderLeave:{entity.EntityId}] No path to exit target {exitTarget} - will retry.");
+            _routeBackoff.Fail(entity.World.ElapsedMilliseconds);
+            entity.World.Logger.Debug($"[TravellingTraderLeave:{entity.EntityId}] No path to exit target {exitTarget}.");
         }
         else
         {
+            _routeBackoff.Reset();
             _pathIndex = 0;
             _lastPos = entity.Pos.XYZ.Clone();
             _stuckCheckTime = entity.World.ElapsedMilliseconds;

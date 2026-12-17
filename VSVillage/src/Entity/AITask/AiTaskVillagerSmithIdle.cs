@@ -22,6 +22,8 @@ public class AiTaskVillagerSmithIdle : AiTaskGotoAndInteract
 		forgeTendIntervalHours = taskConfig["forgeTendIntervalHours"].AsDouble(2.0);
 	}
 
+	public override bool CanEverRun => base.CanEverRun && IsSmith();
+
 	protected override Vec3d GetTargetPos()
 	{
 		if (!IsSmith())
@@ -36,11 +38,11 @@ public class AiTaskVillagerSmithIdle : AiTaskGotoAndInteract
 		return ws.ToVec3d().Add(0.5, 1.0, 0.5);
 	}
 
-    protected override bool InteractionPossible()
+    protected override bool CanInteractFrom(Vec3d pos)
     {
         if (targetPos == null) return false;
-        double dx = entity.Pos.X - targetPos.X;
-        double dz = entity.Pos.Z - targetPos.Z;
+        double dx = pos.X - targetPos.X;
+        double dz = pos.Z - targetPos.Z;
         // 4.0 = 2 blocks horizontal. Prior 49.0 (7 blocks) lit the forge from across the room.
         return dx * dx + dz * dz < 4.0;
     }

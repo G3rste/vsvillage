@@ -27,6 +27,8 @@ public class VsVillage : ModSystem
 		api.RegisterBlockEntityClass("BuildingMarker", typeof(BlockEntityBuildingMarker));
 		api.RegisterEntity("EntityTravellingTrader", typeof(EntityTravellingTrader));
 		api.RegisterEntity("EntityTravellingGuard", typeof(EntityTravellingGuard));
+		api.RegisterEntity("EntityMechHelper", typeof(EntityMechHelper));
+		api.RegisterEntity("EntityVillagerStonemason", typeof(EntityVillagerStonemason));
 		api.RegisterEntityBehaviorClass("TravellingTrader", typeof(EntityBehaviorTravellingTrader));
 		api.RegisterEntityBehaviorClass("TravellingGuard", typeof(EntityBehaviorTravellingGuard));
 		AiTaskRegistry.Register<AiTaskVillagerBuild>("villagerbuild");
@@ -68,6 +70,7 @@ public class VsVillage : ModSystem
 		AiTaskRegistry.Register<AiTaskVillagerFarmerHelp>("villagerfarmerhelp");
 		AiTaskRegistry.Register<AiTaskVillagerAnglerFish>("villageranglerfish");
 		AiTaskRegistry.Register<AiTaskVillagerWoodworkerSaw>("villagerwoodworkersaw");
+		AiTaskRegistry.Register<AiTaskVillagerStonemasonWork>("villagerstonemasonwork");
 		AiTaskRegistry.Register<AiTaskTravellingTraderStand>("travellingtraderstand");
 		AiTaskRegistry.Register<AiTaskTravellingTraderLeave>("travellingtraderleave");
 		AiTaskRegistry.Register<AiTaskTravellingGuardFollow>("travellingguardfollow");

@@ -14,7 +14,7 @@ namespace VsVillage;
 // gesture animation, and broadcasts the voice packet - no movement involved.
 // Safe to run concurrently with slot-0 work tasks without pulling the
 // villager away from their workstation.
-public class AiTaskVillagerAmbientChat : AiTaskBase
+public class AiTaskVillagerAmbientChat : AiTaskBase, IVillagerTask
 {
 	private readonly string gestureAnim;
 	private readonly int gestureDurationMs;
@@ -44,6 +44,8 @@ public class AiTaskVillagerAmbientChat : AiTaskBase
 		else
 			excludeSuffixes = System.Array.Empty<string>();
 	}
+
+	public bool CanEverRun => applicable && !System.Array.Exists(excludeSuffixes, s => entity.Code?.Path?.EndsWith(s) == true);
 
 	public override bool ShouldExecute()
 	{

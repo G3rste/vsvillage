@@ -60,8 +60,8 @@ public static class GuardDuty
 		return entity?.GetBehavior<EntityBehaviorVillager>()?.GuardPost;
 	}
 
-	// Self-heal for a post that vanished while its guard was unloaded (broken, ghost-scrubbed, reassigned).
-	// Returns the live post, or null after clearing the stale assignment.
+	// Reconciles the entity's own assignment against the village record. The record wins whenever it
+	// exists; an unregistered post is left alone because that usually just means an unloaded chunk.
 	public static BlockPos ValidateAssignment(EntityAgent entity, EnumGuardShift shift)
 	{
 		EntityBehaviorVillager beh = entity?.GetBehavior<EntityBehaviorVillager>();
@@ -72,12 +72,40 @@ public static class GuardDuty
 		Village village = beh.Village;
 		if (village == null) return post;
 
-		if (village.GuardPosts.TryGetValue(post, out VillagerGuardPost gp) && gp.OwnerFor(shift) == entity.EntityId)
-			return post;
+		if (!village.GuardPosts.TryGetValue(post, out VillagerGuardPost gp))
+		{
+			// An unregistered post is usually just an unloaded chunk. Only a loaded chunk with no
+			// post block left proves the assignment is dead.
+			if (!IsPostBlockGone(entity, post)) return post;
+			ClearAssignment(entity, beh, post, "post block no longer exists");
+			return null;
+		}
 
+		long owner = gp.OwnerFor(shift);
+		if (owner == entity.EntityId) return post;
+
+		// A registered post with a different owner is authoritative: -1 means the player unassigned
+		// this watch, which is indistinguishable from any other empty slot now that re-registration
+		// re-seeds from the block's own copy.
+		ClearAssignment(entity, beh, post, shift + " watch is held by entity " + owner);
+		return null;
+	}
+
+	private static void ClearAssignment(EntityAgent entity, EntityBehaviorVillager beh, BlockPos post, string reason)
+	{
 		beh.GuardPost = null;
 		beh.GuardShift = EnumGuardShift.none;
-		return null;
+		entity.World?.Logger.Notification("[VsVillage] Entity " + entity.EntityId +
+			" released guard post " + post + ": " + reason + ".");
+	}
+
+	// False whenever the answer is unknown, so an unloaded chunk never reads as a removed post.
+	private static bool IsPostBlockGone(EntityAgent entity, BlockPos post)
+	{
+		IBlockAccessor ba = entity?.World?.BlockAccessor;
+		if (ba == null || !ba.IsValidPos(post)) return false;
+		if (ba.GetChunkAtBlockPos(post) == null) return false;
+		return ba.GetBlockEntity<BlockEntityVillagerGuardPost>(post) == null;
 	}
 
 	// Nearest clear grounded cell horizontally adjacent to the post. The post block's own collision
